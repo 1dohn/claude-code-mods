@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionContextUsage, SessionCost, SessionRateLimit } from 'claude-code'
 
 import type { Agent, Limit, TurnStart, Weather } from '../types'
-import { fableUsdSince, limitRows, MODEL_COLOR, rebaseTotals, thisDeltaOf } from './rows'
+import { fableUsdSince, limitRows, MODEL_COLOR, rebaseTotals, thisDeltaOf, WARN } from './rows'
 import {
   addSpend,
   AGENT_ICONS,
@@ -20,6 +20,7 @@ import {
   fmtTokens,
   HISTORY,
   isAlias,
+  isCostly,
   isFableKind,
   isSameReading,
   learnRate,
@@ -31,14 +32,16 @@ import {
   sameModel,
   sameWindow,
   serverLimits,
+  setEffort,
   shareOf,
   sparkline,
   statusOf,
   sumLedgers,
   turnDelta,
+  typedEffort,
   weatherFor,
 } from './weather'
-import type { AgentEntry, Anchor, ModelLedger, Spend } from './weather'
+import type { AgentEntry, Anchor, EffortFacts, ModelLedger, Spend } from './weather'
 
 const EMPTY: Weather = {
   tokens: null,
@@ -277,8 +280,55 @@ const withModel = (w: Weather, id: string): Weather => {
   if (sameModel(prev, next)) return next.length >= prev.length ? { ...w, model: id } : w
   const from = w.switchedFrom !== null && !w.switchSeen ? w.switchedFrom : prev
   const switched = sameModel(from, next) ? null : from
-  // The old effort may not apply to the new model: unknown until its first request.
+  // The old effort may not apply to the new model: `showSetEffort` then reads the new one's.
   return { ...w, model: id, effort: null, switchedFrom: switched, switchSeen: false }
+}
+
+/** What the environment and the settings say about effort; a read with no answer says nothing. */
+async function effortFacts($: EngineInterface): Promise<EffortFacts> {
+  const facts: EffortFacts = { env: undefined, modelSettings: undefined, cap: undefined }
+  try {
+    facts.env = await $.env.get('CLAUDE_CODE_EFFORT_LEVEL')
+  } catch {
+    // Unset.
+  }
+  try {
+    facts.modelSettings = await $.settings.read({ key: 'modelSettings' })
+    facts.cap = await $.settings.read({ key: 'maxEffortLevel' })
+  } catch {
+    // No settings: no saved level.
+  }
+  return facts
+}
+
+/** The level the settings and the environment name for the main loop's model; null for none. */
+async function savedEffort($: EngineInterface): Promise<string | null> {
+  try {
+    return setEffort(await effortFacts($), (await read($, weather)).model)
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The engine tells no one when the effort changes, and a reply names its own only once sent. So the band shows the
+ * level the session is set to as soon as something names one: at the start and after a model switch the saved one,
+ * after `/effort max` the typed one. After a bare `/effort` or `/model` (a slider) only a saved level other than
+ * `before` (none saved any more: none shown): a slider closed with no pick, or a pick for this session only, leaves
+ * the settings as they were, and what the last reply ran at stays. Never fails its caller.
+ */
+async function showSetEffort($: EngineInterface, typed: string | null = null, before?: string | null): Promise<void> {
+  try {
+    const facts = await effortFacts($)
+    await save($, w => {
+      const saved = setEffort(facts, w.model)
+      const effort =
+        typed !== null ? setEffort(facts, w.model, typed) : before === undefined ? (saved ?? w.effort) : saved !== before ? saved : w.effort
+      return effort === w.effort ? w : { ...w, effort }
+    })
+  } catch {
+    // The next reply names it.
+  }
 }
 
 /**
@@ -628,6 +678,12 @@ export const register: Register = on => {
     } catch {
       // No name yet: the first request names it.
     }
+    // The level the session is set to, before any reply (a reload keeps what a reply said).
+    try {
+      if ((await read($, weather)).effort === null) await showSetEffort($)
+    } catch {
+      // The first reply names it.
+    }
     return result
   })
 
@@ -825,9 +881,28 @@ export const register: Register = on => {
 
   // /model, the picker, a fallback: the band shows the new model at once.
   on('classic.PostModelSwitch', async ($, e, next) => {
-    if (e.agent_id === undefined) await save($, w => withModel(w, e.to_model))
+    if (e.agent_id === undefined) {
+      await save($, w => withModel(w, e.to_model))
+      // A real switch dropped the old effort: the new model's saved level shows until its first reply.
+      if ((await read($, weather)).effort === null) await showSetEffort($)
+    }
     return next(e)
     // Only observes: a failure here must never block the switch.
+  }).catch(($, e, next) => next(e))
+
+  // /effort, and /model's slider: the new level shows at once, not at the next reply (see `showSetEffort`).
+  on('command.run', { command: 'effort' }, async ($, e, next) => {
+    const before = await savedEffort($)
+    const result = await next(e)
+    await showSetEffort($, typedEffort(e.args), before)
+    return result
+    // Only observes: a failure here must never stop the command (`next(e)` then replays its answer).
+  }).catch(($, e, next) => next(e))
+  on('command.run', { command: 'model' }, async ($, e, next) => {
+    const before = await savedEffort($)
+    const result = await next(e)
+    await showSetEffort($, null, before)
+    return result
   }).catch(($, e, next) => next(e))
 
   // Pushed after each main turn and whenever a limit moves a whole point.
@@ -1061,7 +1136,7 @@ export const register: Register = on => {
     const model = name && (
       <Text color={MODEL_COLOR}>
         <Text bold>◆ {name}</Text>
-        {w.effort && <Text>{` ${w.effort}`}</Text>}
+        {w.effort && (isCostly(w.effort) ? <Text color={WARN} bold>{` ${w.effort}`}</Text> : <Text>{` ${w.effort}`}</Text>)}
       </Text>
     )
     const chip = isChip && <Text color={AGENT_COLOR}>{`${model ? '  ' : ''}⑂ ${entries.length}`}</Text>

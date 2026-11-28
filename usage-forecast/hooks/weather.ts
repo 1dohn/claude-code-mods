@@ -81,6 +81,40 @@ export const fmtModel = (id: string): string | null => {
   return last.length > MODEL_MAX ? last.slice(0, MODEL_MAX - 1) + '…' : last
 }
 
+/** Effort levels, low to high, as `/effort` names them. */
+export const EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+const levelAt = (v: unknown): number =>
+  typeof v === 'string' ? (EFFORT_LEVELS as readonly string[]).indexOf(v.trim().toLowerCase()) : -1
+
+/** A typed `/effort max` names a level; the bare command (its slider) and any other word name none. */
+export const typedEffort = (args: string): string | null => EFFORT_LEVELS[levelAt(args)] ?? null
+
+/** xhigh and max use the limits faster: the band draws them amber. */
+export const isCostly = (effort: string | null): boolean => effort === 'xhigh' || effort === 'max'
+
+/** What the environment and the settings say about effort, each as read (undefined: no answer). */
+export type EffortFacts = { env: string | undefined; modelSettings: unknown; cap: unknown }
+
+/**
+ * The effort a session is set to on `modelId`, for the time no reply has said what it ran at: the level
+ * `CLAUDE_CODE_EFFORT_LEVEL` names, else the one typed (`/effort max`), else the model's saved one
+ * (`modelSettings.<id>.effortLevel`); never over the cap (the model's own `maxEffortLevel`, else the settings').
+ * null when nothing names one: a model's default is the engine's to know, and a wrong level is worse than none.
+ */
+export const setEffort = (facts: EffortFacts, modelId: string | null, typed: string | null = null): string | null => {
+  const id = modelId === null ? '' : modelId.trim().replace(/\[[^\]]*\]$/, '').toLowerCase()
+  const all = typeof facts.modelSettings === 'object' && facts.modelSettings !== null ? (facts.modelSettings as Record<string, unknown>) : {}
+  const found = id === '' ? undefined : Object.entries(all).find(([key]) => key.toLowerCase() === id)?.[1]
+  const own = typeof found === 'object' && found !== null ? (found as Record<string, unknown>) : {}
+  const env = facts.env?.trim() ?? ''
+  // "auto" / "unset": the engine sends the model's default, or no effort at all.
+  if (env !== '' && levelAt(env) < 0) return null
+  const at = [levelAt(env), levelAt(typed), levelAt(own.effortLevel)].find(n => n >= 0)
+  if (at === undefined) return null
+  const cap = [levelAt(own.maxEffortLevel), levelAt(facts.cap)].find(n => n >= 0)
+  return EFFORT_LEVELS[cap === undefined ? at : Math.min(at, cap)]!
+}
+
 /** A name with no version: an alias ("Opus", "Opusplan") the engine has yet to resolve. */
 export const isAlias = (name: string): boolean => !/\d/.test(name)
 

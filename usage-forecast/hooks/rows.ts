@@ -190,9 +190,11 @@ export const limitRows = (w: Weather, cols: number, working: boolean): Piece[][]
     const pct = limit.percentUsed
     const fill = fillOf(pct, base)
     const length = windowOf(kind)
-    // The mark: how far through its window the limit is.
-    const pace = length === undefined ? undefined : paceAt(limit.resetsAt, w.now, length)
-    const withDate = !kind.includes('five_hour')
+    const isSession = kind.includes('five_hour')
+    // The mark: how far through its window the limit is. Not on Session: five hours pass too fast to plan by a
+    // mark, and its reset time stands right after the bar.
+    const pace = length === undefined || isSession ? undefined : paceAt(limit.resetsAt, w.now, length)
+    const withDate = !isSession
     // A Fable limit is read between turns, never within one: its turn figures are the count's, or none.
     const isFable = isFableKind(kind)
     // This session's own share of the running turn, the account's change until a rate is learned.

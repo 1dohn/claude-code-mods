@@ -83,7 +83,10 @@ export type Weather = {
   now: number
   /** The main loop's model id as the engine gave it; null before the first. */
   model: string | null
-  /** The effort level of the last main request; null when unknown or the model takes none. */
+  /**
+   * The main loop's effort: what its last request ran at, or the level the session is set to since (a typed
+   * `/effort`, a saved pick, a model switch); null when nothing says or the model takes none.
+   */
   effort: string | null
   /** The model's name before a switch, shown until a whole turn ran after it. */
   switchedFrom: string | null

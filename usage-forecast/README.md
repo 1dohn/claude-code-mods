@@ -10,7 +10,7 @@ A live "weather report" above the prompt: how full Claude's memory is, and how m
 
 | Part | Meaning |
 |---|---|
-| `◆ Opus 5.5 high` | The model answering you, and its effort (how hard it thinks). Effort shows after Claude's first reply. |
+| `◆ Opus 5.5 high` | The model answering you, and its effort (how hard it thinks): the level you set, from the session's start, then the level each reply really ran at. `xhigh` and `max` are amber: they use your limits faster. |
 | `☀ Clear` | The weather for how full it is (see below). |
 | `8%`  `81.8k / 1M` | Tokens used out of the total. A token is a small piece of text, about ¾ of a word. |
 | `▁▁▂▂▃▆······` | A chart of the last 12 turns. Dots are turns not taken yet. |
@@ -43,7 +43,7 @@ While you view an agent's transcript (← for agents), the line becomes one row 
 |---|---|
 | `Session` / `Week` / `Spend` | Your 5-hour limit, your weekly limit, and a company gateway's spend limit if you have one. |
 | The bar | Orange: how much of the limit is used (all sessions, claude.ai too). The whole bar turns amber at 75% and red at 90%. |
-| `│` in the bar | The pace mark: how far through its window the limit is. Fill past the mark means you're using it faster than it refills. |
+| `│` in the bar | The pace mark, on Week and Fable: how far through its window the limit is. Fill past the mark means you're using it faster than it refills. Session has none: five hours pass fast, and its reset time is right there. |
 | `95%` | How much of that limit you've used. `over by 4%` past 100%. |
 | `▲ +0.2% last` | What your last turn used, agents included. It keeps growing while that turn's background agents still work. |
 | `+1.2% now` | What the running turn has used so far, agents included (only while Claude works). |
@@ -74,10 +74,12 @@ npx -p typescript tsc -p .   # type check
 - `hooks/register.tsx`: the hooks and the band above the prompt.
 - After a change, `/reload-plugins` in each open session picks it up (no restart).
 - `types/index.d.ts`: the shape of the saved state.
+- `tools/band.ts` + `tools/band.py`: redraw the picture above from the real code (see the head of `band.ts`).
 
 ## Limits
 
 - The limit bars need a Claude subscription login. With an API key they stay hidden.
+- **Effort before a reply.** Claude Code doesn't tell a mod the effort, so until a reply runs the band reads what you set: `CLAUDE_CODE_EFFORT_LEVEL`, a typed `/effort max`, or the level saved for the model. It can't see `claude --effort …`, a slider pick for "this session only", or a model's default when you saved no level (then it stays blank): those show at the next reply. After a one-turn raise (ultrathink, a skill) that turn's level stays until your next message.
 - Limits come in whole points, so a small turn often reads `<1%`.
 - It only counts Claude Code on this computer. Using claude.ai or another computer at the same time makes the per-turn figures read a little high, but never more than the whole account moved (plus 1 point, since readings are whole points).
 - **How fresh the bars are.** While Claude works, the % is one reply behind: Claude Code reads it as each reply starts, before that reply is counted. Within a minute after a turn or an agent's run ends, the mod asks your account itself (the same usage answer `/usage` reads, with your login) and puts Session, Week and Fable right. That answer counts claude.ai and other computers too.

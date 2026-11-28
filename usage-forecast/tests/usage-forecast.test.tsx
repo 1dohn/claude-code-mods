@@ -12,6 +12,7 @@ import {
   paceAt,
   runs,
   serverLimits,
+  setEffort,
   tidy,
   toAllowance,
   fitItems,
@@ -28,6 +29,7 @@ import {
   sparkline,
   spendSince,
   turnDelta,
+  typedEffort,
   usageCells,
   weatherFor,
 } from '../hooks/weather'
@@ -294,14 +296,11 @@ describe('band', () => {
 
     // A 100-column terminal shrinks the bar to 11 cells so both deltas and the reset still fit.
     const narrow = await $.ui.mount({ ...band, props: { ...props(false), bodyColumns: 100 } })
-    // One orange bar, empty cells included: 5.5% of 11 cells is half a cell;
-    // halfway through the window, the pace mark in the 6th cell.
-    const bar = await narrow.find({ type: 'Text', text: /^▌ {4}$/ })
+    // One orange bar, empty cells included: 5.5% of 11 cells is half a cell. Session's bar has no pace mark.
+    const bar = await narrow.find({ type: 'Text', text: /^▌ {10}$/ })
     expect(bar?.props.color).toBe('claude')
     expect(bar?.props.backgroundColor).toBe('#4a2e25')
-    const mark = await narrow.find({ type: 'Text', text: /^│ {5}$/ })
-    expect(mark?.props.color).toBeUndefined()
-    expect(mark?.props.backgroundColor).toBe('#4a2e25')
+    expect(await narrow.find({ type: 'Text', text: /^│ *$/ })).toBeUndefined()
 
     // The next answer starts: the previous one's cost stays on screen.
     await $.turn.start({ text: 'next', turnId: 't2' })
@@ -783,14 +782,12 @@ describe('edge cases', () => {
 
   test('saved limits draw the same orange bar, with no age note', async ($, on) => {
     mock.clock(on, { now: NOW })
-    // Halfway through its window: the pace mark in cell 15.
     mock.store(on, { lastLimits: { at: NOW - 5 * 60_000, limits: [limit('five_hour', 4, '2026-10-10T12:30:00Z')] } })
     harness(on, { estimate: 10000 })
     await start($)
     const ui = await $.ui.mount({ ...band, props: props(false) })
     // One orange bar, saved or live: 4% of 30 cells is 1.2 cells.
-    expect(await ui.find({ type: 'Text', text: /^│ {14}$/ })).toBeDefined()
-    const bar = await ui.find({ type: 'Text', text: /^█▏ {13}$/ })
+    const bar = await ui.find({ type: 'Text', text: /^█▏ {28}$/ })
     expect(bar?.props.color).toBe('claude')
     expect(bar?.props.dimColor).toBeUndefined()
     expect((await ui.find({ type: 'Text', text: /^Session/ }))?.props.dimColor).toBeUndefined()
@@ -800,7 +797,7 @@ describe('edge cases', () => {
   test('a limit at 90% or more draws red, from 75% amber; with no model name the band still draws', async ($, on) => {
     mock.clock(on, { now: NOW })
     mock.store(on)
-    // 25 minutes left: both pace marks fall in the empty cells.
+    // The Week's pace mark falls in its empty cells; Session has none.
     harness(on, { tokens: 40000, limits: [limit('five_hour', 90, '2026-10-10T10:25:00Z'), limit('seven_day', 89.9), limit('spend_limit', 75)] })
     await start($)
     const ui = await $.ui.mount({ ...band, props: props(false) })
@@ -808,7 +805,7 @@ describe('edge cases', () => {
     expect((await ui.find({ type: 'Text', text: /^ 89\.9%$/ }))?.props.color).toBe('warning')
     expect((await ui.find({ type: 'Text', text: /^ 75%$/ }))?.props.color).toBe('warning')
     // The whole bar turns with its figure: 27 of 30 cells red, 26⅞ amber.
-    expect((await ui.find({ type: 'Text', text: /^█{27}$/ }))?.props.color).toBe('red')
+    expect((await ui.find({ type: 'Text', text: /^█{27} {3}$/ }))?.props.color).toBe('red')
     expect((await ui.find({ type: 'Text', text: /^█{26}▉$/ }))?.props.color).toBe('warning')
     expect(await ui.find({ type: 'Text', text: /^│ {2}$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /◆/ })).toBeUndefined()
@@ -856,6 +853,61 @@ describe('edge cases', () => {
       // A model that takes no effort drops it.
       await stepOn($, 't1', 'claude-opus-5-5')
       expect(await (await mounted($)).find({ type: 'Text', text: /high/ })).toBeUndefined()
+    })
+
+    // What the settings say about effort, for a test to change; `pick` is what the next slider saves.
+    const withSettings = (on: Parameters<TestBody>[1], model: string, saved: Record<string, unknown>) => {
+      const settings: { modelSettings: Record<string, unknown>; maxEffortLevel?: string; pick?: Record<string, unknown> } = { modelSettings: saved }
+      on('settings.read', () => ({ value: { modelSettings: settings.modelSettings, maxEffortLevel: settings.maxEffortLevel } }) as never)
+      on('command.run', () => {
+        if (settings.pick) settings.modelSettings = settings.pick
+        return {} as never
+      })
+      setup(on, model)
+      return settings
+    }
+    // The level line 1 shows after the model's name; null for none.
+    const effort = async ($: Engine) => {
+      const ui = await mounted($)
+      for (const level of ['low', 'medium', 'high', 'xhigh', 'max']) if (await ui.find({ type: 'Text', text: new RegExp(`^ ${level}$`) })) return level
+      return null
+    }
+    const run = ($: Engine, command: string, args = '') => $.command.run({ command, args } as never)
+
+    test("the saved level shows before any reply; a reply's own wins; a switch shows the new model's", async ($, on) => {
+      withSettings(on, 'claude-opus-5-5[1m]', { 'claude-opus-5-5': { effortLevel: 'high' }, 'claude-sonnet-5-5': { effortLevel: 'xhigh' } })
+      await start($)
+      expect(await effort($)).toBe('high')
+
+      await $.turn.start({ text: 'hi', turnId: 't1' })
+      await stepOn($, 't1', 'claude-opus-5-5', { effort: 'medium' })
+      await complete($, 't1')
+      expect(await effort($)).toBe('medium')
+
+      // xhigh and max use the limits faster: amber.
+      await switchTo($, 'claude-opus-5-5', 'claude-sonnet-5-5')
+      expect((await (await mounted($)).find({ type: 'Text', text: /^ xhigh$/ }))?.props.color).toBe('warning')
+      // No saved level: none shown until its first reply.
+      await switchTo($, 'claude-sonnet-5-5', 'claude-haiku-5-5')
+      expect(await effort($)).toBeNull()
+    })
+
+    test('/effort: a typed level shows at once, a slider only a saved level that changed; the cap holds it', async ($, on) => {
+      const settings = withSettings(on, 'claude-opus-5-5', { 'claude-opus-5-5': { effortLevel: 'high' } })
+      await start($)
+      await run($, 'effort', 'max')
+      expect(await effort($)).toBe('max')
+      // A slider closed with no pick (or one for this session only): the settings are as before, max stays.
+      await run($, 'effort')
+      await run($, 'model')
+      expect(await effort($)).toBe('max')
+      // A pick the slider saved.
+      settings.pick = { 'claude-opus-5-5': { effortLevel: 'low' } }
+      await run($, 'model')
+      expect(await effort($)).toBe('low')
+      settings.maxEffortLevel = 'medium'
+      await run($, 'effort', 'xhigh')
+      expect(await effort($)).toBe('medium')
     })
 
     test('a switch shows at once and stays through one whole turn', async ($, on) => {
@@ -987,10 +1039,8 @@ describe('edge cases', () => {
       expect(await ui.find({ type: 'Text', text: /^⑂ 1 agent$/ })).toBeDefined()
       expect(await ui.find({ type: 'Text', text: /^Explore·Haiku 5\.5$/ })).toBeDefined()
       expect(await ui.find({ type: 'Text', text: /^ \+0\.5%$/ })).toBeDefined()
-      // The bar is one orange stretch: no tint for the agents' part. (The pace
-      // mark is at the start: 11h 50m left reads as a window just begun.)
-      expect((await ui.find({ type: 'Text', text: /^│$/ }))?.props.backgroundColor).toBe('claude')
-      expect((await ui.find({ type: 'Text', text: /^██▌ {26}$/ }))?.props.color).toBe('claude')
+      // The bar is one orange stretch: no tint for the agents' part.
+      expect((await ui.find({ type: 'Text', text: /^███▌ {26}$/ }))?.props.color).toBe('claude')
 
       // Your turn ends; the agent keeps spending in the background: the turn's figure grows with it.
       await complete($, 't1')
@@ -1584,6 +1634,22 @@ describe('Fable helpers', () => {
     expect([toAllowance(3, 50), toAllowance(0.1, 50), toAllowance(80, 50), toAllowance(-40, 50)]).toEqual([6, 0.2, 100, -40])
   })
 
+  test('the effort a session is set to: the environment, the typed level, the saved one; never over the cap', () => {
+    const saved = { 'claude-opus-5-5': { effortLevel: 'high' }, 'claude-sonnet-5-5': { effortLevel: 'xhigh', maxEffortLevel: 'medium' } }
+    const facts = (env?: string, cap?: string) => ({ env, modelSettings: saved, cap })
+    // The id as the engine names it, its [1m] aside; a model with no saved level, or none known, names none.
+    expect(['claude-opus-5-5[1m]', 'claude-haiku-5-5', 'opus', null].map(id => setEffort(facts(), id))).toEqual(['high', null, null, null])
+    expect(setEffort({ env: undefined, modelSettings: undefined, cap: undefined }, 'claude-opus-5-5')).toBeNull()
+    // Typed wins over saved, the environment over both; "auto" leaves it to the engine.
+    expect(setEffort(facts(), 'claude-opus-5-5', 'max')).toBe('max')
+    expect(setEffort(facts('low'), 'claude-opus-5-5', 'max')).toBe('low')
+    expect(setEffort(facts('auto'), 'claude-opus-5-5', 'max')).toBeNull()
+    // The cap holds every source; a model's own cap replaces the settings'.
+    expect(setEffort(facts(undefined, 'medium'), 'claude-opus-5-5', 'max')).toBe('medium')
+    expect(setEffort(facts(undefined, 'max'), 'claude-sonnet-5-5')).toBe('medium')
+    expect(['max', ' High ', '', 'auto'].map(typedEffort)).toEqual(['max', 'high', null, null])
+  })
+
   test('pace: how far through its window a limit is', () => {
     const now = Date.parse('2026-10-10T10:00:00Z')
     const FIVE_H = 5 * 3_600_000
@@ -1615,6 +1681,9 @@ describe('Fable helpers', () => {
     expect(session).toMatch(/^  9%   \+1% now ▲ \+0\.4% last · /)
     expect(weekRow).toMatch(/^ 11% \+0\.2% now ▲   <1% last · /)
     expect(fable).toMatch(/^ 17%           ▲ \+0\.6% last · /)
+
+    // The pace mark, in the 30 cells after the label: Week and Fable have one, Session none.
+    expect(text(140).map(row => row.slice(9, 39).includes('│'))).toEqual([false, true, true])
 
     // Narrower: every row keeps "last", or none does.
     const kept = new Set<number>()
