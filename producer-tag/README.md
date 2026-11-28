@@ -40,7 +40,7 @@ When the last of these finishes, Claude wakes up, wraps up, and the voice plays 
 ## Install
 
 ```sh
-claude plugin install producer-tag --marketplace thangdo19/claude-code-mods
+claude plugin install producer-tag --marketplace 1dohn/claude-code-mods
 ```
 
 More ways (inside Claude Code, older versions): see the [main README](../README.md#install).
@@ -51,7 +51,7 @@ Set the `sound` option to your file. Pick one way:
 
 ```sh
 # when installing
-claude plugin install producer-tag --marketplace thangdo19/claude-code-mods --config 'sound=~/sounds/done.mp3'
+claude plugin install producer-tag --marketplace 1dohn/claude-code-mods --config 'sound=~/sounds/done.mp3'
 
 # any time later (then restart Claude Code)
 echo '{"sound": "~/sounds/done.mp3"}' | claude plugin configure producer-tag@claude-code-mods --values-stdin

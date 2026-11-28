@@ -3,7 +3,7 @@
   "version": "0.3.0",
   "description": "Plays an anime-voice producer tag (「マスター！確認してください」, 'Master! Please check this.') when Claude needs your input, or finishes work that took 10 seconds or more.",
   "author": {
-    "name": "thangdo19"
+    "name": "1dohn"
   },
   "userConfig": {
     "sound": {

@@ -4,6 +4,6 @@
   "description": "A live forecast of your context window, plus your session and weekly usage limits, in the band above the prompt.",
   "types": "./types/index.d.ts",
   "author": {
-    "name": "thangdo19"
+    "name": "1dohn"
   }
 }

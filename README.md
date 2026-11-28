@@ -39,9 +39,9 @@ More in its [README](pixel-office/README.md), or [see it move](https://claude.ai
 Run in your terminal, one line per mod you want (needs Claude Code 2.1.292 or newer):
 
 ```sh
-claude plugin install producer-tag --marketplace thangdo19/claude-code-mods
-claude plugin install usage-forecast --marketplace thangdo19/claude-code-mods
-claude plugin install pixel-office --marketplace thangdo19/claude-code-mods
+claude plugin install producer-tag --marketplace 1dohn/claude-code-mods
+claude plugin install usage-forecast --marketplace 1dohn/claude-code-mods
+claude plugin install pixel-office --marketplace 1dohn/claude-code-mods
 ```
 
 Already inside Claude Code? Type the same line with `/plugin` instead of `claude plugin` (needs 2.1.275 or newer).
@@ -50,7 +50,7 @@ Already inside Claude Code? Type the same line with `/plugin` instead of `claude
 <summary>Older Claude Code (before 2.1.292)</summary>
 
 ```sh
-claude plugin marketplace add thangdo19/claude-code-mods
+claude plugin marketplace add 1dohn/claude-code-mods
 claude plugin install usage-forecast@claude-code-mods
 ```
 
@@ -71,7 +71,7 @@ Or type `/plugin` inside Claude Code to browse and manage them.
 Run a mod from your own copy instead of the installed one:
 
 ```sh
-git clone https://github.com/thangdo19/claude-code-mods
+git clone https://github.com/1dohn/claude-code-mods
 claude --plugin-dir <YOUR-PATH>/claude-code-mods/usage-forecast
 ```
 

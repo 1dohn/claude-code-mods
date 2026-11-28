@@ -56,7 +56,7 @@ The figures line up in columns from row to row. In a narrow terminal, whole piec
 ## Install
 
 ```sh
-claude plugin install usage-forecast --marketplace thangdo19/claude-code-mods
+claude plugin install usage-forecast --marketplace 1dohn/claude-code-mods
 ```
 
 More ways (inside Claude Code, older versions): see the [main README](../README.md#install).

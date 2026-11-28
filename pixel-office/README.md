@@ -70,7 +70,7 @@ The pane opens by itself when a session starts. Close it and it stays closed. Ty
 ## Install
 
 ```sh
-claude plugin install pixel-office --marketplace thangdo19/claude-code-mods
+claude plugin install pixel-office --marketplace 1dohn/claude-code-mods
 ```
 
 More ways (inside Claude Code, older versions): see the [main README](../README.md#install).
