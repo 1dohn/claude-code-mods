@@ -6,24 +6,25 @@ A live "weather report" above the prompt: how full Claude's memory is, and how m
 
 ## How to read it
 
-**Line 1: the context window** (how much of Claude's memory this conversation fills)
+**Line 1: the context window** (how much room is left before Claude compacts this conversation)
 
 | Part | Meaning |
 |---|---|
 | `◆ Opus 5.5 high` | The model answering you, and its effort (how hard it thinks): the level you set, from the session's start, then the level each reply really ran at. `xhigh` and `max` are amber: they use your limits faster. |
-| `☀ Clear` | The weather for how full it is (see below). |
-| `8%`  `81.8k / 1M` | Tokens used out of the total. A token is a small piece of text, about ¾ of a word. |
-| `▁▁▂▂▃▆······` | A chart of the last 12 turns. Dots are turns not taken yet. |
+| `☀ Fair` | The forecast: how close the next compaction is (see below). |
+| `20%`  `81.8k / 400k` | Tokens used out of the auto-compact window (`/autocompact`, your settings, your account or the model; else the model's whole window). Claude compacts a little before its end: it keeps a buffer (33k) free to write the summary, so 400k compacts at 367k, about 92%. A token is a small piece of text, about ¾ of a word. With auto-compact off: out of the model's whole window, and `no auto-compact`. |
+| `▁▁▂▂▃▆······` | A chart of the last 12 turns, on the same scale. Dots are turns not taken yet. |
 | `▲ +1.8k last turn` | What your last turn added. `▼ −N compacted · +0.4%` means a compaction shrank it; the % is what the compaction itself cost of your Session limit. |
+| `compacts in 24 turns` | At the pace your recent turns grew, how many more until it compacts (at 367k, not 400k; red at `next turn`). Shown once two turns have grown. |
 | `⑂ 2` | Only when there's no room for the agents line: how many agents you have. |
 
-| Weather | Full |
+| Forecast | Of the auto-compact window |
 |---|---|
-| ☀ Clear | under 25% |
-| ☁ Cloudy | under 50% |
-| ☂ Showers | under 75% |
-| ☇ Storm | under 90% |
-| ↯ Compact soon | 90% and up |
+| ☀ Fair | under 25% |
+| ☁ Clouds gather | under 50% |
+| ☂ Rain likely | under 75% |
+| ☇ Storm warning | under 90% |
+| ↯ Compaction ahead | 90% and up (`Window full soon` with auto-compact off) |
 
 **Line 2: your agents** (only while there are any)
 

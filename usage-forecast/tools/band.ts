@@ -3,9 +3,9 @@
 //   npx -y esbuild tools/band.ts --bundle --format=cjs --outfile=<scratch>/band.cjs && node <scratch>/band.cjs > <scratch>/band.json
 //   <scratch>/venv/bin/python tools/band.py <scratch>/band.json images/band.png     (venv: pip install pillow)
 import { limitRows, MODEL_COLOR, WARN } from '../hooks/rows'
-import { fmtTokens, HISTORY, isCostly, percentOf, sparkline, weatherFor } from '../hooks/weather'
+import { fmtTokens, fmtTurnsLeft, HISTORY, isCostly, percentOf, sparkline, turnsLeft, weatherFor } from '../hooks/weather'
 
-const UF = { limitRows, MODEL_COLOR, WARN, fmtTokens, HISTORY, isCostly, percentOf, sparkline, weatherFor }
+const UF = { limitRows, MODEL_COLOR, WARN, fmtTokens, fmtTurnsLeft, HISTORY, isCostly, percentOf, sparkline, turnsLeft, weatherFor }
 declare const console: { log(text: string): void }
 const NOW = new Date(2026, 10, 14, 14, 20).getTime()
 const at = (d: number, h: number) => new Date(2026, 10, d, h, 0).toISOString()
@@ -21,7 +21,10 @@ const w: any = {
   totalFrom: { five_hour: { spent: 0, fable: 0, pct: 27.8 }, seven_day: { spent: 0, fable: 0, pct: 40.6 } },
 }
 const tokens = 81800, hist = [20000, 35000, 48000, 60000, 71000, 81800]
-const pct = UF.percentOf(tokens, 1e6), lv = UF.weatherFor(pct), bars = UF.sparkline(hist, 1e6)
+// A 400k auto-compact window (/autocompact); compaction starts 33k before its end, as /context shows it.
+const compactWindow = 400000, compactAt = 367000
+const pct = UF.percentOf(tokens, compactWindow), lv = UF.weatherFor(pct), bars = UF.sparkline(hist, compactWindow)
+const left = UF.turnsLeft(hist, tokens, compactAt)!
 const effort = 'high'
 const line1 = [
   { text: '◆ Fable 5.2', color: UF.MODEL_COLOR, bold: true },
@@ -29,11 +32,13 @@ const line1 = [
   { text: '  │  ', dim: true },
   { text: `${lv.icon} ${lv.word}`, color: lv.color, bold: true },
   { text: `  ${pct}%`, color: lv.color },
-  { text: `  ${UF.fmtTokens(tokens)} / 1M  ` },
+  { text: `  ${UF.fmtTokens(tokens)} / ${UF.fmtTokens(compactWindow)}  ` },
   ...bars.map(b => ({ text: b.ch, color: b.color })),
   { text: '·'.repeat(UF.HISTORY - bars.length), dim: true },
   { text: '  ' },
-  { text: '▲ +1.8k last turn', dim: true },
+  { text: `▲ +${UF.fmtTokens(tokens - hist.at(-2)!)} last turn`, dim: true },
+  { text: ' · ', dim: true },
+  { text: UF.fmtTurnsLeft(left), color: '#8fd3a6' },
 ]
 const rows = UF.limitRows(w, 140, false)
 console.log(JSON.stringify([line1, ...rows]))

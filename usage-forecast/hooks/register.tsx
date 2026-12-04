@@ -1,5 +1,5 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, SessionContextUsage, SessionCost, SessionRateLimit } from 'claude-code'
+import type { EngineInterface, Register, SessionContextBreakdown, SessionContextUsage, SessionCost, SessionRateLimit } from 'claude-code'
 
 import type { Agent, Limit, TurnStart, Weather } from '../types'
 import { fableUsdSince, limitRows, MODEL_COLOR, rebaseTotals, thisDeltaOf, WARN } from './rows'
@@ -40,12 +40,18 @@ import {
   turnDelta,
   typedEffort,
   weatherFor,
+  roomOf,
+  turnsLeft,
+  fmtTurnsLeft,
 } from './weather'
 import type { AgentEntry, Anchor, EffortFacts, ModelLedger, Spend } from './weather'
 
 const EMPTY: Weather = {
   tokens: null,
   window: 0,
+  compactAt: null,
+  compactWindow: null,
+  autoCompact: null,
   isEstimate: false,
   history: [],
   lastDelta: null,
@@ -140,6 +146,8 @@ const NO_LIMITS = {
 } satisfies Partial<Weather>
 
 const AGENT_COLOR = '#5fb8b4'
+/** "compacts in 6 turns": a calm green, red once it is the next turn. */
+const FORECAST_COLOR = '#8fd3a6'
 const STATE_WORDS = { running: 'running', done: 'done', idle: 'waiting', failed: 'failed', killed: 'stopped' } as const
 const ICON_COLORS = { running: AGENT_COLOR, done: 'green', failed: 'red', killed: undefined, idle: undefined } as const
 // Engine forks seen (compaction, memory), kept so each is looked up once.
@@ -151,6 +159,29 @@ type Usage = { startedAt?: number; context: SessionContextUsage; rateLimits: Ses
 // The id this session's spend is saved under. No session.start follows a
 // /clear, so a turn makes one too when the state has none.
 const withInstance = (w: Weather): Weather => (w.instanceId ? w : { ...w, instanceId: crypto.randomUUID() })
+
+/** Where auto-compact runs, from a /context breakdown; nothing when the breakdown is missing. */
+const compactOf = (b: SessionContextBreakdown | undefined): Pick<Weather, 'compactAt' | 'compactWindow' | 'autoCompact'> | {} =>
+  b && typeof b.isAutoCompactEnabled === 'boolean'
+    ? {
+        autoCompact: b.isAutoCompactEnabled,
+        compactAt: b.isAutoCompactEnabled ? (b.autoCompactThreshold ?? null) : null,
+        compactWindow: b.isAutoCompactEnabled && b.rawMaxTokens > 0 ? b.rawMaxTokens : null,
+      }
+    : {}
+
+/**
+ * Reads where auto-compact runs now: the settings, the account or the model may move it. A local count (`summary`)
+ * that sends no request. A failure keeps what was read before.
+ */
+async function readCompact($: EngineInterface) {
+  const usage = await $.session.usage({ breakdown: 'summary' }).catch(() => undefined)
+  const found = compactOf(usage?.context.breakdown)
+  if ('autoCompact' in found)
+    await save($, w =>
+      w.compactAt === found.compactAt && w.compactWindow === found.compactWindow && w.autoCompact === found.autoCompact ? w : { ...w, ...found },
+    )
+}
 
 const copyLimits = (limits: readonly SessionRateLimit[]): Limit[] =>
   limits.map(({ kind, percentUsed, resetsAt }) => (resetsAt === undefined ? { kind, percentUsed } : { kind, percentUsed, resetsAt }))
@@ -603,6 +634,7 @@ async function noteCompaction($: EngineInterface, agentId: string | undefined, i
       // The fill is unknown until the next response reports it.
       return { ...w, tokens: null, isEstimate: false, compacted: true, compactSpent: w.compactSpent + cost }
     })
+    await readCompact($)
   }
 }
 
@@ -649,6 +681,7 @@ export const register: Register = on => {
           ...(usage.cost ? addSpend(cur, usage.cost.usd, usage.startedAt) : {}),
           rates,
           window: usage.context.window,
+          ...compactOf(usage.context.breakdown),
           tokens: usage.context.tokens ?? estimate ?? null,
           isEstimate: usage.context.tokens === undefined && estimate !== undefined,
           limits: live.length > 0 ? live : saved ? reviveLimits(saved.limits, now) : [],
@@ -659,6 +692,8 @@ export const register: Register = on => {
           now,
         }))
       }
+      // A hot reload, or a start whose breakdown failed: read where auto-compact runs.
+      if ((await read($, weather)).autoCompact === null) await readCompact($)
     } catch {
       // No first reading: the band fills in from the first response.
     }
@@ -871,6 +906,8 @@ export const register: Register = on => {
         }
       })
       if (showsCount(spending)) await countModels($, now)
+      // A changed setting (/config) or model moves the point.
+      await readCompact($)
       // Not waited for: the turn's end is not held by the network.
       void askServer($)
     } catch {
@@ -883,6 +920,7 @@ export const register: Register = on => {
   on('classic.PostModelSwitch', async ($, e, next) => {
     if (e.agent_id === undefined) {
       await save($, w => withModel(w, e.to_model))
+      await readCompact($)
       // A real switch dropped the old effort: the new model's saved level shows until its first reply.
       if ((await read($, weather)).effort === null) await showSetEffort($)
     }
@@ -951,6 +989,9 @@ export const register: Register = on => {
       await save($, w => ({
         ...EMPTY,
         window: w.window,
+        compactAt: w.compactAt,
+        compactWindow: w.compactWindow,
+        autoCompact: w.autoCompact,
         limits: w.limits,
         limitsAsOf: w.limitsAsOf,
         limitsAt: w.limitsAt,
@@ -1142,10 +1183,15 @@ export const register: Register = on => {
     const chip = isChip && <Text color={AGENT_COLOR}>{`${model ? '  ' : ''}⑂ ${entries.length}`}</Text>
 
     // Line 1: the context window.
+    // Measured to the auto-compact window (picked Dec 3 2026, A1; the window, not its trigger 33k
+    // before the end: the user's pick); off or unknown, to the model's window. Turns left count to the trigger.
     const known = w.tokens !== null
-    const pct = known ? percentOf(w.tokens!, w.window) : 0
-    const level = weatherFor(pct)
-    const bars = sparkline(w.history, w.window)
+    const isOff = w.autoCompact === false
+    const toCompact = roomOf(w.window, w.compactWindow)
+    const pct = known ? percentOf(w.tokens!, toCompact) : 0
+    const level = weatherFor(pct, !isOff)
+    const bars = sparkline(w.history, toCompact)
+    const left = known && !w.isEstimate ? turnsLeft(w.history, w.tokens!, w.compactAt) : null
     let tail = null
     // For one turn after a model change, that says more than any figure.
     if (w.switchedFrom != null) tail = <Text color={MODEL_COLOR}>↻ switched from {w.switchedFrom}</Text>
@@ -1161,13 +1207,27 @@ export const register: Register = on => {
             ▼ −{fmtTokens(-w.lastDelta)} compacted{cost ? ` · +${fmtPct(cost)}%` : ''}
           </Text>
         )
-      } else if (w.lastDelta < 0) tail = <Text dimColor>▼ −{fmtTokens(-w.lastDelta)} last turn</Text>
-      else
-        tail = (
-          <Text color={w.lastDelta > w.window * 0.2 ? 'red' : undefined} dimColor={w.lastDelta <= w.window * 0.2}>
-            ▲ +{fmtTokens(w.lastDelta)} last turn
-          </Text>
-        )
+      } else {
+        const delta =
+          w.lastDelta < 0 ? (
+            <Text dimColor>▼ −{fmtTokens(-w.lastDelta)} last turn</Text>
+          ) : (
+            <Text color={w.lastDelta > toCompact * 0.2 ? 'red' : undefined} dimColor={w.lastDelta <= toCompact * 0.2}>
+              ▲ +{fmtTokens(w.lastDelta)} last turn
+            </Text>
+          )
+        // The forecast in turns (picked Dec 3 2026, C1), after the growth.
+        tail =
+          left === null ? (
+            delta
+          ) : (
+            <Text>
+              {delta}
+              <Text dimColor>{' · '}</Text>
+              <Text color={left <= 1 ? 'red' : FORECAST_COLOR}>{fmtTurnsLeft(left)}</Text>
+            </Text>
+          )
+      }
     }
 
     const context =
@@ -1192,9 +1252,10 @@ export const register: Register = on => {
           </Text>
           <Text>
             {'  '}
-            {known ? fmtTokens(w.tokens!) : '—'} / {fmtTokens(w.window)}
+            {known ? fmtTokens(w.tokens!) : '—'} / {fmtTokens(toCompact)}
             {'  '}
           </Text>
+          {isOff && <Text dimColor>{'no auto-compact  '}</Text>}
           {bars.map((bar, i) => (
             <Text key={`b${i}`} color={bar.color}>
               {bar.ch}

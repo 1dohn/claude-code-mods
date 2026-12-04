@@ -32,6 +32,8 @@ import {
   typedEffort,
   usageCells,
   weatherFor,
+  turnsLeft,
+  fmtTurnsLeft,
 } from '../hooks/weather'
 import { limitRows, rebaseTotals, totalOf } from '../hooks/rows'
 
@@ -58,10 +60,26 @@ describe('helpers', () => {
   test('weather thresholds', () => {
     const word = (p: number) => weatherFor(p).word
     expect([0, 24, 25, 49, 50, 74, 75, 89, 90, 100].map(word)).toEqual([
-      'Clear', 'Clear', 'Cloudy', 'Cloudy', 'Showers', 'Showers', 'Storm', 'Storm', 'Compact soon', 'Compact soon',
+      'Fair', 'Fair', 'Clouds gather', 'Clouds gather', 'Rain likely', 'Rain likely', 'Storm warning', 'Storm warning', 'Compaction ahead', 'Compaction ahead',
     ])
     expect(weatherFor(10).color).toBe('yellow')
     expect(weatherFor(95).icon).toBe('↯')
+    // Auto-compact off: no compaction comes, the window fills.
+    expect(weatherFor(95, false).word).toBe('Window full soon')
+    expect(weatherFor(80, false).word).toBe('Storm warning')
+  })
+
+  test('turns left to the compaction', () => {
+    // Grew 20k a turn: 80k left is 4 turns; past the point it is the next one.
+    expect(turnsLeft([40000, 60000, 80000], 80000, 160000)).toBe(4)
+    expect(turnsLeft([40000, 60000, 80000], 170000, 160000)).toBe(1)
+    // A shrink (a compaction) is left out of the average.
+    expect(turnsLeft([40000, 60000, 10000, 30000], 30000, 160000)).toBe(7)
+    // Off, or one growth only: nothing to tell.
+    expect(turnsLeft([40000, 60000, 80000], 80000, null)).toBeNull()
+    expect(turnsLeft([40000, 60000], 60000, 160000)).toBeNull()
+    expect(fmtTurnsLeft(1)).toBe('compacts next turn')
+    expect(fmtTurnsLeft(4)).toBe('compacts in 4 turns')
   })
 
   test('token counts', () => {
@@ -220,7 +238,7 @@ describe('band', () => {
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
 
     const ui = await $.ui.mount({ ...band, props: props(false) })
-    expect(await ui.find({ type: 'Text', text: /☀ Clear/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /☀ Fair/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /\b9%/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /18\.2k \/ 200k/ })).toBeDefined()
     // The start figure is counted, not measured, but reads without "~" or "est.".
@@ -231,6 +249,47 @@ describe('band', () => {
     expect(await ui.find({ type: 'Text', text: /window reset/ })).toBeDefined()
   })
 
+  test('measured to the auto-compact window, turns left to its trigger; off, to the model window', async ($, on) => {
+    mock.clock(on, { now: NOW })
+    blankBand(on)
+    mock.store(on)
+    let on_ = true
+    let tokens = 20000
+    on('session.usage', () => ({
+      value: {
+        startedAt: NOW,
+        // A 180k compaction window, compacting 20k before its end.
+        context: { window: 200000, tokens, breakdown: { totalTokens: tokens, rawMaxTokens: on_ ? 180000 : 200000, isAutoCompactEnabled: on_, ...(on_ ? { autoCompactThreshold: 160000 } : {}) } },
+        rateLimits: [],
+      },
+    }) as never)
+    on('session.start', () => ({ cwd: '/' }) as never)
+    on('turn.start', ($, e) => ({ turnId: e.turnId }))
+    on('turn.complete', () => ({ text: '' }))
+    const turn = async (t: number) => {
+      tokens = t
+      await $.turn.start({ text: 'hi', turnId: 't' })
+      await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't', reason: 'answer' })
+    }
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+    for (const t of [40000, 60000, 80000]) await turn(t)
+
+    const ui = await $.ui.mount({ ...band, props: props(false) })
+    expect(await ui.find({ type: 'Text', text: /☁ Clouds gather/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /\b44%/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /80k \/ 180k/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /^compacts in 4 turns$/ })).toBeDefined()
+
+    // Turned off in /config: the next turn's reading measures to the window and says so.
+    on_ = false
+    await turn(190000)
+    const off = await $.ui.mount({ ...band, props: props(false) })
+    expect(await off.find({ type: 'Text', text: /↯ Window full soon/ })).toBeDefined()
+    expect(await off.find({ type: 'Text', text: /190k \/ 200k/ })).toBeDefined()
+    expect(await off.find({ type: 'Text', text: /no auto-compact/ })).toBeDefined()
+    expect(await off.find({ type: 'Text', text: /compacts/ })).toBeUndefined()
+  })
+
   test('start count uses the /context count, and the local estimate if that fails', async ($, on) => {
     mock.clock(on, { now: NOW })
     blankBand(on)
@@ -239,7 +298,7 @@ describe('band', () => {
     on('session.usage', ($, e) => {
       asked.push(e.breakdown)
       if (e.breakdown === 'full') throw new Error('token count unavailable')
-      return { value: { startedAt: NOW, context: { window: 200000, breakdown: { totalTokens: 30000 } }, rateLimits: [] } } as never
+      return { value: { startedAt: NOW, context: { window: 200000, breakdown: { totalTokens: 30000, isAutoCompactEnabled: false } }, rateLimits: [] } } as never
     })
     on('session.start', () => ({ cwd: '/' }) as never)
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
@@ -282,7 +341,7 @@ describe('band', () => {
     await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
 
     const idle = await $.ui.mount({ ...band, props: props(false) })
-    expect(await idle.find({ type: 'Text', text: /☂ Showers/ })).toBeDefined()
+    expect(await idle.find({ type: 'Text', text: /☂ Rain likely/ })).toBeDefined()
     expect(await idle.find({ type: 'Text', text: /134\.4k \/ 200k/ })).toBeDefined()
     expect(await idle.find({ type: 'Text', text: /▲ \+98\.3k last turn/ })).toBeDefined()
     expect(await idle.find({ type: 'Text', text: /^ 5\.5%$/ })).toBeDefined()
@@ -599,7 +658,7 @@ describe('edge cases', () => {
     await $.session.end({ reason: 'logout', sessionId: 's', resume: {} } as never)
     const out = await $.ui.mount({ ...band, props: props(false) })
     expect(await out.find({ type: 'Text', text: /Session/ })).toBeUndefined()
-    expect(await out.find({ type: 'Text', text: /Clear/ })).toBeDefined()
+    expect(await out.find({ type: 'Text', text: /Fair/ })).toBeDefined()
     expect(saved.lastLimits).toBeUndefined()
   })
 
@@ -809,7 +868,7 @@ describe('edge cases', () => {
     expect((await ui.find({ type: 'Text', text: /^█{26}▉$/ }))?.props.color).toBe('warning')
     expect(await ui.find({ type: 'Text', text: /^│ {2}$/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /◆/ })).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: /☀ Clear/ })).toBeDefined()
+    expect(await ui.find({ type: 'Text', text: /☀ Fair/ })).toBeDefined()
   })
 
   describe('the model', () => {

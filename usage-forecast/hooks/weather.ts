@@ -2,18 +2,39 @@
 
 export type Level = { icon: string; word: string; color: string }
 
+// A storm forecast: the compaction is the storm coming (picked Dec 3 2026, B4).
 const LEVELS: readonly (Level & { below: number })[] = [
-  { below: 25, icon: '☀', word: 'Clear', color: 'yellow' },
-  { below: 50, icon: '☁', word: 'Cloudy', color: 'cyan' },
-  { below: 75, icon: '☂', word: 'Showers', color: 'blue' },
-  { below: 90, icon: '☇', word: 'Storm', color: 'magenta' },
-  { below: Infinity, icon: '↯', word: 'Compact soon', color: 'red' },
+  { below: 25, icon: '☀', word: 'Fair', color: 'yellow' },
+  { below: 50, icon: '☁', word: 'Clouds gather', color: 'cyan' },
+  { below: 75, icon: '☂', word: 'Rain likely', color: 'blue' },
+  { below: 90, icon: '☇', word: 'Storm warning', color: 'magenta' },
+  { below: Infinity, icon: '↯', word: 'Compaction ahead', color: 'red' },
 ]
 
-export const weatherFor = (pct: number): Level => {
+/** The level for `pct` of the room; with auto-compact off no compaction comes, so the top one says the window fills. */
+export const weatherFor = (pct: number, autoCompact = true): Level => {
   const { icon, word, color } = LEVELS.find(level => pct < level.below)!
-  return { icon, word, color }
+  return { icon, word: autoCompact || pct < 90 ? word : 'Window full soon', color }
 }
+
+/** What line 1 measures to: the auto-compact window when known, else the model's window. */
+export const roomOf = (window: number, compactWindow: number | null): number => compactWindow ?? window
+
+/**
+ * Turns until auto-compact, from the average growth of the last turns that grew (up to 6; at least 2 seen):
+ * 1 means the next turn. null when there is no point to reach or too few turns.
+ */
+export const turnsLeft = (history: readonly number[], tokens: number, compactAt: number | null): number | null => {
+  if (compactAt === null) return null
+  const ups: number[] = []
+  for (let i = history.length - 1; i > 0 && ups.length < 6; i--) if (history[i]! > history[i - 1]!) ups.push(history[i]! - history[i - 1]!)
+  if (ups.length < 2) return null
+  const growth = ups.reduce((a, b) => a + b, 0) / ups.length
+  return Math.max(1, Math.ceil(Math.max(0, compactAt - tokens) / growth))
+}
+
+/** "compacts next turn", "compacts in 6 turns". */
+export const fmtTurnsLeft = (n: number): string => (n <= 1 ? 'compacts next turn' : `compacts in ${n} turns`)
 
 export const percentOf = (tokens: number, window: number): number =>
   window > 0 ? Math.round((tokens / window) * 100) : 0
