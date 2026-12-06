@@ -39,3 +39,14 @@ test('the camera looks where things happen, glides there a row at a time, and sh
   for (let y = 0; y < 32; y++) for (let x = 0; x < 40; x++) expect(shot.fb.p[y * 40 + x]).toBe(full.fb.p[(y + c.top) * 64 + x + c.left]!)
   expect(bigCells(shot).rows).toBe(16)
 })
+
+test('a pane made wider: the camera is inside the office at once, never past its right edge', async () => {
+  const rack = view(startJob(startTurn(EMPTY, 1), { id: 'b', role: 'it', short: 'npm test', full: '$ npm test', startedAt: 1 }), 2)
+  const cam = new Camera()
+  cam.step(rack, 32, 32)
+  expect(cam.left).toBe(30)
+  for (const [w, h] of [[64, 32], [40, 24], [64, 16]] as const) {
+    cam.step(rack, w, h)
+    expect(cam.left >= 0 && cam.left + w <= 64 && cam.top >= 0 && cam.top + h <= 62 && cam.top % 2 === 0).toBe(true)
+  }
+})

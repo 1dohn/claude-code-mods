@@ -43,6 +43,8 @@ test('at night with everyone gone the lights are off: the room and its letters g
   expect([42, 43].flatMap(y => row(y, 6, 10)).includes(0xe8c25a)).toBe(false)
   expect([1, 2, 3, 4, 5].flatMap(y => row(y, 11, 15)).includes(0xe04b4b)).toBe(false)
   expect([45, 47, 49, 51].flatMap(y => row(y, 0, 8)).some(c => [0xff5050, 0xffd84a, 0x5fb8ff, 0x5ff08a].includes(c))).toBe(true)
+  // Ornaments do not glow, the two blue ones neither (their blue is a light's color too).
+  expect([xmas.fb.p[50 * 64 + 6], xmas.fb.p[53 * 64 + 7]].includes(0x5fb8ff)).toBe(false)
 })
 
 /** The letters on text row `row` from column x0 to x1, as drawn (a hidden letter is a space). */

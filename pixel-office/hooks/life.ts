@@ -66,9 +66,12 @@ const DOING: Record<ActKind, string> = {
   report: 'reporting to ' + NAME.manager, tick: 'ticking the board', own: 'at work', huddle: 'talking it over with ' + NAME.manager,
   ship: 'taking a parcel to the door', eat: 'having lunch', garden: 'watering the plants', hello: 'saying good morning',
 }
-/** Spots too close together for two people at once (a report spot and the visit / look-over spot below it). */
+/**
+ * Spots too close together for two people at once (a report spot and the visit / look-over spot below it). The visit
+ * and the look-over spot are one pixel: no visit while the Manager is there.
+ */
 const NEAR: Partial<Record<SpotId, SpotId[]>> = {
-  rep0: ['visitCourier', 'supCourier'], rep1: ['visitTypist', 'supTypist'], visitCourier: ['rep0'], visitTypist: ['rep1'],
+  rep0: ['visitCourier', 'supCourier'], rep1: ['visitTypist', 'supTypist'], visitCourier: ['rep0', 'supCourier'], visitTypist: ['rep1', 'supTypist'],
 }
 /** A finished worker waits this long (ms) for a next job before going to report. */
 export const REPORT_AFTER = 1000
@@ -171,9 +174,10 @@ export class Life {
   /** A huddle happened this stretch of thinking. */
   private huddled = false
   /** A job just started: when the lightbulb went on (tick), and who the Manager calls. The bulb 6 ticks, the call 10. */
-  bulbAt = -1
+  // (Both start "never": a start at -1 lit the bulb for the first 4 ticks after a reload, and at tick 15.)
+  bulbAt = -Infinity
   callRole: Role | null = null
-  private thoughtAt = -1
+  private thoughtAt = -Infinity
   private readonly seen = new Map<Role, number>()
   /** Employee of the month: the jobs each one has had since the office opened. */
   readonly jobCount = new Map<Role, number>()
@@ -541,7 +545,8 @@ export class Life {
   private reporting(sim: BigSim, v: View, r: Role, finished: number): boolean {
     const act = this.acts.get(r)
     if (act?.kind === 'report') return sim.tick < act.until
-    if (this.reported.get(r) === finished) return false
+    // (Nor a finish older than the one reported: it turns up again when the newer one leaves the record.)
+    if ((this.reported.get(r) ?? -Infinity) >= finished) return false
     if (v.now - finished < REPORT_AFTER) return true
     this.reported.set(r, finished)
     this.endAct(r)
@@ -738,8 +743,11 @@ export class Life {
    */
   private shipping(sim: BigSim, v: View): boolean {
     const act = this.acts.get('courier')
+    // The door is the third place in the agents' line: with an agent there (or coming), no parcel walk; one on its
+    // way turns back. (The Courier then reports as after any job.)
+    const lineAtDoor = taken(sim, 'wait2', 'courier')
     if (act?.kind === 'ship') {
-      if (!sim.here('courier', act.spot) || sim.tick < act.until) return true
+      if (!lineAtDoor && (!sim.here('courier', act.spot) || sim.tick < act.until)) return true
       this.endAct('courier')
       sim.goTo('courier', HOME.courier, { speed: 2.5 })
       return false
@@ -747,6 +755,7 @@ export class Life {
     const w = v.workers.courier
     if (!w || w.state !== 'linger' || !/\bgit push\b/.test(w.full) || this.shipped === w.since || v.now - w.since < 500) return false
     this.shipped = w.since
+    if (lineAtDoor) return false
     // (At the door itself: the line's spots belong to waiting agents.)
     this.endAct('courier')
     const a = sim.goTo('courier', 'door', { speed: 2.5 })

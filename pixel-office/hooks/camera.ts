@@ -85,6 +85,9 @@ export class Camera {
       this.left = left
       return
     }
+    // (A pane made wider or taller: the window is first brought back inside the office, then glides.)
+    this.top = Math.max(0, Math.min(OFFICE_H - h, this.top)) & ~1
+    this.left = Math.max(0, Math.min(BIG_COLS - w, this.left))
     this.top += Math.sign(top - this.top) * Math.min(2, Math.abs(top - this.top))
     this.left += Math.sign(left - this.left) * Math.min(1, Math.abs(left - this.left))
   }

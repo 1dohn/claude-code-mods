@@ -18,7 +18,7 @@ import { agentOf, isRole, secActor, type BigSim } from './walk'
 import { decorAt, DESK_KIND, DESK_OWNER, hourAt, minuteAt, rainyDay, remote, skyAt } from './world'
 import { bottle, catEyes, catHat, clockAt, clockHands, cups, pages, rainPane, slice, sparkle, sunPatch, sweat, umbrellas } from './art/round11'
 import { cake, callScreen, cat, confetti, doodle, gardenArt, holdNotes, parcel, plane, printer, skyPane, starFrame, testLamp } from './art/extras'
-import { deskDecor, plantCorner, sillSnow, stockings, wallDecor, windowFx, wreath } from './art/holidays'
+import { deskDecor, plantCorner, sillSnow, stockings, treeLit, wallDecor, windowFx, wreath } from './art/holidays'
 import { boardTheme } from './theme'
 import { lightsOff } from './art/night'
 import { C } from './gfx/color'
@@ -359,8 +359,8 @@ export function renderBig(v: View, sim: BigSim, f: number, tick: number, viewing
   }
   for (const a of sim.actors.values()) {
     // Waiting a moment outside before coming in: not in the picture yet. Waiting their turn to walk out (night, the
-    // Janitor): still standing where they were (round 9: they blinked out for up to 3 s).
-    if (a.delay > 0 && !a.leaving) continue
+    // Janitor) or to turn back: still standing where they were (round 9: they blinked out for up to 3 s).
+    if (sim.unseen(a)) continue
     const spot = SPOTS[a.dest]
     const here = a.arrivedAt >= 0 && !a.leaving
     const [px, py] = sim.at(a)
@@ -566,7 +566,7 @@ export function renderBig(v: View, sim: BigSim, f: number, tick: number, viewing
         (x > W.x && x < W.x + W.w - 1 && y > W.y && y < W.y + W.h - 1 && !CAT_INK.has(c) && c !== WINDOW_FRAME) ||
         (x >= R.x && x < R.x + R.w && y >= R.y && y < R.y + R.h && LED_INK.has(c)) ||
         (y <= 2 && deco.wall === 'garland' && LIGHT_INK.has(c)) ||
-        (deco.tree >= 2 && x <= 8 && y >= 41 && y <= 54 && LIGHT_INK.has(c)) ||
+        (deco.tree >= 2 && x <= 8 && y >= 41 && y <= 54 && LIGHT_INK.has(c) && treeLit(x, y)) ||
         (deco.desk === 'xmas' && x >= U.plant.x && x <= U.plant.x + 4 && y >= U.plant.y - 1 && y <= U.plant.y + 3 && LIGHT_INK.has(c)) ||
         (x === U.coffee.x + 4 && y === U.coffee.y + 1) ||
         (x === U.printer.x + 5 && y === U.printer.y + 1),
@@ -588,7 +588,8 @@ const WINDOW_FRAME = C('#eef1f4')
 const LED_INK = new Set(['#3fd273', '#e04b4b', '#f2b33d', '#5ff08a', '#ff5050', '#ffc94a', '#c8ffd8', '#ffc8c8', '#fff0b8'].map(C))
 /**
  * Christmas lights and the star. (Not the ornaments: their red is the clock's second hand too, their gold the brass
- * of the MAIL sign behind the tree, which would glow with them.)
+ * of the MAIL sign behind the tree, which would glow with them; two are a light's blue, so on the tree only the
+ * lights' own places glow: `treeLit`.)
  */
 const LIGHT_INK = new Set(['#ff5050', '#ffd84a', '#5fb8ff', '#5ff08a', '#ffffff', '#fffbe6', '#ffe27a'].map(C))
 /** Where the moonlight lands: the right end of its top row on the floor. */

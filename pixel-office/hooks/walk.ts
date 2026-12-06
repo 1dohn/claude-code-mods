@@ -166,6 +166,8 @@ export type Actor = {
   arrivedAt: number
   /** Ticks spent walking (kept across a change of way, so the steps run on), for the walk step. */
   walked: number
+  /** Not come in yet: while `delay` runs they wait outside the door, out of the picture. */
+  outside: boolean
 }
 
 /** Walking speeds, pixels a tick (8 ticks a second). A calm stroll (approved "Calm"): 1.5. */
@@ -200,6 +202,7 @@ export class BigSim {
         a.speed = Math.max(a.speed, hurry(a.length - a.t))
         // Called to a job while still waiting to come in (the office opening, the morning): in at once.
         a.delay = 0
+        a.outside = false
       }
       return a
     }
@@ -209,9 +212,10 @@ export class BigSim {
     const speed = o.hurry ? hurry(length) : (o.speed ?? STROLL)
     const delay = o.delay ?? 0
     if (!a) {
-      a = { id, dest, route, length, t: 0, speed, delay, leaving: !!o.leaving, arrivedAt: -1, walked: 0 }
+      a = { id, dest, route, length, t: 0, speed, delay, leaving: !!o.leaving, arrivedAt: -1, walked: 0, outside: delay > 0 }
       this.actors.set(id, a)
-    } else Object.assign(a, { dest, route, length, t: 0, speed, delay, leaving: !!o.leaving, arrivedAt: -1 })
+      // (Sent on while still waiting outside: still outside. Anyone else is in the picture, and stays in it.)
+    } else Object.assign(a, { dest, route, length, t: 0, speed, delay, leaving: !!o.leaving, arrivedAt: -1, outside: a.outside && a.delay > 0 && delay > 0 })
     if (length === 0 && a.delay === 0) a.arrivedAt = this.tick
     return a
   }
@@ -225,6 +229,14 @@ export class BigSim {
   /** Which way `a` faces: where they walk; at rest, the front. */
   facing(a: Actor): Face {
     return a.t < a.length ? dirAt(a.route, a.t) : 'down'
+  }
+
+  /**
+   * `a` is not in the picture: waiting a moment outside the door before coming in. (Someone inside who waits their
+   * turn, to walk out or to turn back, stands in view.)
+   */
+  unseen(a: Actor): boolean {
+    return a.delay > 0 && a.outside
   }
 
   here(id: ActorId, dest?: SpotId): boolean {
@@ -248,7 +260,8 @@ export class BigSim {
     const send = (id: ActorId) => {
       const a = this.actors.get(id)
       if (!a || a.leaving) return
-      if (instant || a.delay > 0) return this.remove(id)
+      // (Not come in yet: gone at once. In view, even waiting their turn: they walk out.)
+      if (instant || this.unseen(a)) return this.remove(id)
       this.goTo(id, 'door', { speed: Math.max(2, a.speed), leaving: true })
     }
     // Looks are kept only by agents in the office (a look frees up when its agent is out of the door).
@@ -323,7 +336,7 @@ export class BigSim {
     this.sweep(v)
     for (const a of [...this.actors.values()]) {
       if (a.delay > 0) {
-        a.delay--
+        if (--a.delay === 0) a.outside = false
         continue
       }
       if (a.t < a.length) {

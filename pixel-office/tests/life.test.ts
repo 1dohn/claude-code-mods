@@ -395,3 +395,141 @@ test('round 11: the Manager\'s thinking is counted through the turn (the cups), 
   run(sim, endTurn(turn, 'answer', false, 40_000, 40_000), 40_000, 2)
   expect(sim.life.thought).toBe(0)
 })
+
+const ok = (short: string, endedAt: number) => ({ short, full: short, err: false, denied: false, endedAt })
+
+test('a finish older than the one just reported is never reported after it (a briefing, then the turn fails)', async () => {
+  const sim = new BigSim()
+  // The Planner ends a to-do update, then briefs an agent (the briefing counts as done 2 s on, its call runs on).
+  let o = setMood(startTurn({ ...EMPTY, lastActivity: 1 }, 1), 'work', 1)
+  o = startJob(o, { id: 't', role: 'planner', short: 'to-dos', full: 'To-dos', startedAt: 1_000 })
+  o = endJob(o, 't', 'planner', ok('To-dos', 1_100))
+  o = startJob(o, { id: 'b', role: 'planner', short: 'dig', full: 'Brief a new agent: dig', startedAt: 3_600, brief: true })
+  let reports = 0
+  let was: string | null = null
+  let now = 1_000
+  const tick = () => {
+    const v = view(o, (now += 125))
+    sim.sync(v)
+    sim.step(v)
+    const kind = sim.life.activity('planner')
+    if (kind === 'report' && was !== 'report') reports++
+    was = kind
+  }
+  while (!(reports === 1 && was !== 'report') && now < 20_000) tick()
+  expect(reports).toBe(1)
+  // The turn fails right after her report: the to-do update of 8 s ago is her last finish on record again.
+  o = endTurn(o, 'error', false, 9_000, now)
+  expect(view(o, now + 125).workers.planner?.state).toBe('linger')
+  for (let i = 0; i < 40; i++) tick()
+  expect(reports).toBe(1)
+})
+
+test("nobody comes to visit at a desk while the Manager stands there (on the way to check a slow job when you /clear)", async () => {
+  const sim = new BigSim()
+  let now = 1
+  let o = { ...EMPTY, lastActivity: 1 }
+  let met = 0
+  const tick = () => {
+    const v = view(o, (now += 125))
+    sim.sync(v)
+    sim.step(v)
+    const boss = sim.actors.get('manager')
+    for (const [sup, visit] of [['supCourier', 'visitCourier'], ['supTypist', 'visitTypist']] as const)
+      if (boss?.dest === sup && [...sim.actors.values()].some(a => a.dest === visit && !a.leaving)) met++
+  }
+  for (let round = 0; round < 150; round++) {
+    // A slow job at the Courier's or the Typist's desk: the Manager sets off to look; a /clear on the way.
+    const role = round % 2 ? ('typist' as const) : ('courier' as const)
+    o = startJob(setMood(startTurn(o, now), 'work', now), { id: 'j' + round, role, short: 'mail', full: 'Mail', startedAt: now })
+    while (!sim.actors.get('manager')?.dest.startsWith('sup')) tick()
+    for (let i = 0; i < round % 5; i++) tick()
+    o = { ...EMPTY, moodAt: now, lastActivity: now }
+    for (let i = 0; i < 160; i++) tick()
+  }
+  expect(met).toBe(0)
+})
+
+test('no lightbulb over the Manager without thinking first: not right after a reload, nor for a job 2 s after it', async () => {
+  const sim = new BigSim()
+  const o = setMood(startTurn({ ...EMPTY, lastActivity: 1 }, 1), 'work', 1)
+  for (let i = 0; i < 14; i++) {
+    const v = run(sim, o, 2 + i * 125, 1)
+    expect(sim.life.icon(sim, v, 'manager')).not.toBe('bulb')
+  }
+  const job = startJob(o, { id: 'g', role: 'archivist', short: 'login', full: 'Search "login"', startedAt: 1_800 })
+  const v = run(sim, job, 1_800, 1)
+  expect(sim.tick).toBe(15)
+  expect(sim.life.icon(sim, v, 'manager')).not.toBe('bulb')
+  expect(sim.life.calling(sim.tick + 6)).toBe(null)
+})
+
+test('someone in the picture never blinks out: called back while walking out, they wait their turn in view', async () => {
+  const sim = new BigSim()
+  let o = setMood(startTurn({ ...EMPTY, lastActivity: 1 }, 1), 'work', 1)
+  run(sim, o, 2, 8)
+  let now = 1_000
+  let seen = new Set<string>()
+  let blinks = 0
+  let waited = 0
+  const tick = () => {
+    const v = view(o, (now += 125))
+    sim.sync(v)
+    sim.step(v)
+    const shown = new Set<string>()
+    for (const a of sim.actors.values()) {
+      if (!sim.unseen(a)) shown.add(a.id)
+      else if (seen.has(a.id)) blinks++
+      if (a.delay > 0 && !a.leaving && !sim.unseen(a)) waited++
+    }
+    seen = shown
+  }
+  // The Janitor comes (everyone steps out, one after another) and is done before they reach the door.
+  o = { ...o, compacting: true }
+  for (let i = 0; i < 10; i++) tick()
+  expect(STAFF.some(r => sim.actors.get(r)?.leaving)).toBe(true)
+  o = { ...o, compacting: false }
+  for (let i = 0; i < 80; i++) tick()
+  expect(blinks).toBe(0)
+  // (They did wait their turn to walk back, standing in view.)
+  expect(waited).toBeGreaterThan(0)
+  // Someone new still waits outside, out of the picture.
+  const fresh = new BigSim()
+  fresh.opening = true
+  fresh.sync(view(o, now))
+  expect(STAFF.every(r => fresh.unseen(fresh.actors.get(r)!))).toBe(true)
+})
+
+test('git push while agents line up to the door: no parcel walk onto the agent there; one arriving turns the Courier back', async () => {
+  const push = { id: 'p', role: 'courier' as const, short: 'git push', full: '$ git push', startedAt: 1_000 }
+  const pushed = { short: 'git push', full: '$ git push', err: false, denied: false, endedAt: 8_500 }
+  const office = (agents: string[]) => agents.reduce((o, id) => sec(o, id, 1), startJob(setMood(startTurn({ ...EMPTY, lastActivity: 1 }, 1), 'work', 1), push))
+  // Five agents: two at desks, three in line, the last one at the door.
+  const sim = new BigSim()
+  let o = office(['a', 'b', 'c', 'd', 'e'])
+  run(sim, o, 1_000, 60)
+  expect([...sim.actors.values()].some(a => a.dest === 'wait2')).toBe(true)
+  o = endJob(o, 'p', 'courier', pushed)
+  let t = 8_500
+  let reports = 0
+  let prev: string | null = null
+  for (let i = 0; i < 120; i++) {
+    run(sim, o, (t += 125), 1)
+    expect(sim.actors.get('courier')!.dest).not.toBe('door')
+    const k = sim.life.activity('courier')
+    if (k === 'report' && prev !== 'report') reports++
+    prev = k
+  }
+  expect(reports).toBe(1)
+  // Four agents: the door is free, the Courier sets off; a fifth agent comes: back to the desk.
+  const sim2 = new BigSim()
+  let o2 = office(['a', 'b', 'c', 'd'])
+  run(sim2, o2, 1_000, 60)
+  o2 = endJob(o2, 'p', 'courier', pushed)
+  t = 8_500
+  while (sim2.life.activity('courier') !== 'ship' && t < 16_000) run(sim2, o2, (t += 125), 1)
+  expect(sim2.actors.get('courier')!.dest).toBe('door')
+  o2 = sec(o2, 'e', t)
+  run(sim2, o2, (t += 125), 1)
+  expect(sim2.actors.get('courier')!.dest).toBe('courier')
+})

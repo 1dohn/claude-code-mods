@@ -257,6 +257,11 @@ const TREE = [
 ]
 const TREE_LIGHTS: readonly (readonly [number, number])[] = [[3, 45], [5, 45], [2, 47], [6, 47], [4, 48], [1, 49], [7, 49], [3, 50], [5, 50], [0, 51], [8, 51], [2, 52], [6, 52], [4, 53]]
 const ORNAMENTS: readonly (readonly [number, number, string])[] = [[4, 46, '#e04b4b'], [3, 49, '#e8c25a'], [6, 50, '#5fb8ff'], [5, 52, '#e04b4b'], [1, 53, '#e8c25a'], [7, 53, '#5fb8ff'], [2, 50, '#d9c2ff']]
+/**
+ * In the dark office: where the fir's lights and its star are (the tree stands at x 0). The ornaments between them do
+ * not glow, though two are a light's blue.
+ */
+export const treeLit = (x: number, y: number): boolean => (y <= 42 && x >= 3 && x <= 5) || TREE_LIGHTS.some(([a, b]) => a === x && b === y)
 /** Gifts under the tree: x, y, width, height, paper, ribbon. */
 const GIFTS: readonly (readonly [number, number, number, number, string, string])[] = [
   [7, 58, 3, 3, '#d63a3a', '#e8c25a'], [0, 58, 2, 3, '#3a6fd6', '#ffffff'], [9, 59, 3, 2, '#7b4bb5', '#ffd84a'], [3, 59, 3, 2, '#2f9e57', '#d63a3a'],

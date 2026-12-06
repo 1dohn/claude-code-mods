@@ -110,6 +110,8 @@ export function events(on: On): void {
     try {
       // An agent's call ended: the "Your OK?" it waited on is answered.
       if (agent !== undefined) {
+        // (Your "no" to it was noted by its id: forgotten now, as for the Manager's own calls below.)
+        rt.deniedCalls.delete(id)
         if (rt.latest.mood === 'permission' && rt.askedBy === agent) await change($, (o, now) => afterCall(o, now, agent, rt.askedBy, rt.asking > 0))
       } else {
         const failed = result.isError === true || (result.deny !== undefined && result.deny !== '')
@@ -137,6 +139,8 @@ export function events(on: On): void {
             return bg ? { ...calm, bg: [...calm.bg, label.full.replace(/^\$ /, '').replace(/ \(in background\)$/, '')].slice(-8) } : calm
           })
         }
+        // One of the Manager's own tools (entering plan mode, a Sleep): a dialog that waited on it is answered too.
+        else if (rt.latest.mood === 'permission' || rt.latest.mood === 'ask') await change($, (o, now) => afterCall(o, now, undefined, rt.askedBy, rt.asking > 0))
       }
     } catch {
       // The worker stays until the turn ends.
