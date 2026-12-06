@@ -2,3 +2,5 @@
 .claude/
 node_modules/
 CLAUDE.md
+proofs/.cache/
+proofs/lean/.lake/
