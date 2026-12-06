@@ -43,7 +43,8 @@ export const percentOf = (tokens: number, window: number): number =>
 export const fmtTokens = (n: number): string => {
   const abs = Math.abs(n)
   const trim = (x: number) => x.toFixed(1).replace(/\.0$/, '')
-  if (abs >= 1e6) return trim(n / 1e6) + 'M'
+  // From where one decimal of k would round up to "1000k".
+  if (abs >= 999_950) return trim(n / 1e6) + 'M'
   if (abs >= 1e3) return trim(n / 1e3) + 'k'
   return String(Math.round(n))
 }
@@ -458,7 +459,8 @@ export const serverLimits = (
   const entries = body.limits as (Entry | null)[]
   const read = (entry: Entry, kind: string) => {
     const resetsAt = isoOf(entry.resets_at)
-    return { kind, percentUsed: entry.percent as number, ...(resetsAt ? { resetsAt } : {}) }
+    // One decimal, as the engine's own readings come: the figure drawn and its color (75, 90, over 100) then agree.
+    return { kind, percentUsed: round1(entry.percent as number), ...(resetsAt ? { resetsAt } : {}) }
   }
   const limits: { kind: string; percentUsed: number; resetsAt?: string }[] = []
   for (const [theirs, ours] of [['session', 'five_hour'], ['weekly_all', 'seven_day']] as const) {

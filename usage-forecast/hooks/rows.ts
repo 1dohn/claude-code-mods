@@ -72,17 +72,24 @@ export const rebaseTotals = (w: Weather): Weather => {
   let changed: Record<string, TotalFrom> | undefined
   for (const l of w.limits) {
     if (isFableKind(l.kind)) continue
-    const f = from[l.kind]
     const window = l.resetsAt === undefined ? {} : { resetsAt: l.resetsAt }
-    let next: TotalFrom | undefined
-    if (!f || (!l.isReset && !f.isReset && !sameWindow(f.resetsAt, l.resetsAt))) next = { spent: w.spent, fable, ...(fair && !f ? { pct: l.percentUsed } : {}), ...window }
-    else if (l.isReset) next = f.isReset ? undefined : { spent: w.spent, fable, isReset: true }
-    // The new window's first reading: what was spent since the reset counts.
-    else if (f.isReset) next = { spent: f.spent, fable: f.fable, ...window }
-    // Nothing spent yet: a fair reading is the start.
-    else if (f.pct === undefined && fair && w.spent === f.spent) next = { ...f, pct: l.percentUsed }
-    else if (f.pct !== undefined && l.percentUsed < f.pct) next = { ...f, pct: l.percentUsed }
-    if (next) (changed ??= { ...from })[l.kind] = next
+    // Applied until it settles, so one call is enough: a start set by one rule may be completed by the next
+    // (a new window's start gets its % when nothing was spent yet). It settles in two steps.
+    let f = from[l.kind]
+    for (let step = 0; step < 4; step++) {
+      let next: TotalFrom | undefined
+      if (!f || (!l.isReset && !f.isReset && !sameWindow(f.resetsAt, l.resetsAt))) next = { spent: w.spent, fable, ...(fair && !f ? { pct: l.percentUsed } : {}), ...window }
+      else if (l.isReset) next = f.isReset ? undefined : { spent: w.spent, fable, isReset: true }
+      // The new window's first reading: what was spent since the reset counts. (Fable's count is kept by its
+      // parent's window and has started over with it: its start is 0 again, or the new week's Fable $ were lost.)
+      else if (f.isReset) next = { spent: f.spent, fable: sameWindow(w.modelSpent?.resetsAt, l.resetsAt) ? 0 : f.fable, ...window }
+      // Nothing spent yet: a fair reading is the start.
+      else if (f.pct === undefined && fair && w.spent === f.spent) next = { ...f, pct: l.percentUsed }
+      else if (f.pct !== undefined && l.percentUsed < f.pct) next = { ...f, pct: l.percentUsed }
+      if (!next) break
+      f = next
+      ;(changed ??= { ...from })[l.kind] = next
+    }
   }
   return changed ? { ...w, totalFrom: changed } : w
 }

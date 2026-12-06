@@ -35,7 +35,7 @@ import {
   turnsLeft,
   fmtTurnsLeft,
 } from '../hooks/weather'
-import { limitRows, rebaseTotals, totalOf } from '../hooks/rows'
+import { fableUsdSince, limitRows, rebaseTotals, totalOf } from '../hooks/rows'
 
 const NOW = Date.parse('2026-10-10T10:00:00Z')
 const props = (isWorking: boolean) => ({
@@ -88,6 +88,10 @@ describe('helpers', () => {
     expect(fmtTokens(1000000)).toBe('1M')
     expect(fmtTokens(950)).toBe('950')
     expect(fmtTokens(-112300)).toBe('-112.3k')
+    // The unit is picked after rounding: never "1000k".
+    expect(fmtTokens(999_949)).toBe('999.9k')
+    expect(fmtTokens(999_950)).toBe('1M')
+    expect(fmtTokens(999_999)).toBe('1M')
   })
 
   test('sparkline scales to the window and keeps 12', () => {
@@ -630,6 +634,16 @@ describe('edge cases', () => {
     expect(await later.find({ type: 'Text', text: /window reset/ })).toBeDefined()
   })
 
+  test("the account's answer alone, after a start whose usage reads all failed, still tells the time left", async ($, on) => {
+    mock.clock(on, { now: NOW })
+    sharedStore(on, { server: { at: NOW - 1000, limits: [limit('five_hour', 12, '2026-10-10T12:00:00Z')] } })
+    harness(on, { isFailing: true })
+    on('session.authorize', () => ({ value: { kind: 'bearer', handle: 'h' } }) as never)
+    await start($)
+    const ui = await $.ui.mount({ ...band, props: props(false) })
+    expect(await ui.find({ type: 'Text', text: /^Session .* 12% · 2h → / })).toBeDefined()
+  })
+
   test('limits that leave, or a logout, clear the bars and the saved copy', async ($, on) => {
     mock.clock(on, { now: NOW })
     const saved: Record<string, unknown> = {}
@@ -871,6 +885,40 @@ describe('edge cases', () => {
     expect(await ui.find({ type: 'Text', text: /☀ Fair/ })).toBeDefined()
   })
 
+  test('a shown % never goes down in one window: a reply\'s late reading does not undo another session\'s higher one', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const saved = sharedStore(on)
+    const s = harness(on, { tokens: 40000, limits: [limit('five_hour', 30)] })
+    await start($)
+    await $.turn.start({ text: 'hi', turnId: 't1' })
+    // While this turn's long reply runs, another session reads 55.
+    saved.lastLimits = { at: NOW + 30_000, limits: [limit('five_hour', 55)] }
+    await clock.advance(60_000)
+    const ui1 = await $.ui.mount({ ...band, props: props(true) })
+    expect(await ui1.find({ type: 'Text', text: /^ 55%$/ })).toBeDefined()
+    // The reply ends. Its reading was taken when it began: 31.
+    s.usage = { ...s.usage, rateLimits: [limit('five_hour', 31)] }
+    await step($, 't1')
+    const ui2 = await $.ui.mount({ ...band, props: props(true) })
+    expect(await ui2.find({ type: 'Text', text: /^ 55%$/ })).toBeDefined()
+  })
+
+  test('a reading is not passed off as newer than it is: a stored reading that is not taken leaves its time alone', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    const saved = sharedStore(on)
+    harness(on, { tokens: 40000, limits: [limit('five_hour', 32)] })
+    await start($)
+    await clock.advance(10 * 60_000)
+    // Another session's newer reading says less (a point of rounding): nothing to take from it.
+    const theirs = { at: NOW + 9 * 60_000, limits: [limit('five_hour', 31)] }
+    saved.lastLimits = theirs
+    await clock.advance(60_000)
+    await $.turn.start({ text: 'oops', turnId: 't1' })
+    await complete($, 't1', { reason: 'aborted', isAborted: true })
+    // This session's 32 was read 11 minutes ago: it must not be stored as read at their time.
+    expect(saved.lastLimits).toEqual(theirs)
+  })
+
   describe('the model', () => {
     const switchTo = ($: Engine, from: string, to: string, extra: Record<string, unknown> = {}) =>
       $.classic.PostModelSwitch({
@@ -1000,6 +1048,17 @@ describe('edge cases', () => {
       await switchTo($, 'claude-sonnet-5-5', 'claude-opus-5-5')
       await switchTo($, 'claude-opus-5-5', 'claude-opus-5-5[1m]')
       await switchTo($, 'claude-opus-5-5', 'claude-haiku-5-5', { agent_id: 'a1' })
+      const ui = await mounted($)
+      expect(await ui.find({ type: 'Text', text: /^◆ Opus 5\.5$/ })).toBeDefined()
+      expect(await ui.find({ type: 'Text', text: /switched from/ })).toBeUndefined()
+    })
+
+    test('an alias picked on the model it then resolves to leaves no note', async ($, on) => {
+      setup(on, 'claude-opus-5-5')
+      await start($)
+      await switchTo($, 'claude-opus-5-5', 'opusplan')
+      await $.turn.start({ text: 'hi', turnId: 't1' })
+      await stepOn($, 't1', 'claude-opus-5-5')
       const ui = await mounted($)
       expect(await ui.find({ type: 'Text', text: /^◆ Opus 5\.5$/ })).toBeDefined()
       expect(await ui.find({ type: 'Text', text: /switched from/ })).toBeUndefined()
@@ -1332,8 +1391,9 @@ describe('edge cases', () => {
       reading(s, 50, [week(4, '2026-10-17T12:00:00Z')])
       await stepOn($, 't2', FABLE_ID)
       await complete($, 't2')
+      // (Its session total starts over with the week: all of the new week's Fable use, here this one turn.)
       const row = await fableRow(await mount($))
-      expect(row).toMatch(/ 3% +▲ +\+3% last$/)
+      expect(row).toMatch(/ 3% +▲ +\+3% last Σ +\+3%$/)
     })
 
     test("every session's count adds up, shown at once; old and stale ones are left out", async ($, on) => {
@@ -1632,6 +1692,23 @@ describe('Fable helpers', () => {
     expect(bookModel(a, 'Opus', 1, '2026-10-22T10:00:00Z')).toEqual({ usd: { Opus: 1 }, resetsAt: '2026-10-22T10:00:00Z' })
   })
 
+  test("Fable's session total starts over with the week: every Fable $ of the new week counts", () => {
+    const W2 = '2026-10-22T10:00:00Z'
+    const at = Date.parse(W) + 60_000
+    // $10 of Fable booked in the week that just ended; the total counted from the session's start.
+    let w: any = {
+      now: at, limitsAsOf: null, limitsAt: at, spent: 20, rates: { seven_day: 0.1 }, lastLimitDelta: {}, modelSpent: { usd: { Fable: 10 }, resetsAt: W },
+      modelTotals: { usd: {} }, totalFrom: { seven_day: { spent: 0, fable: 0, pct: 30, resetsAt: W } }, limits: [{ kind: 'seven_day', percentUsed: 40, resetsAt: W }],
+    }
+    w = rebaseTotals({ ...w, limits: reviveLimits(w.limits, at) })
+    expect(w.totalFrom.seven_day.isReset).toBe(true)
+    // The new week: two replies of $6 of Fable.
+    for (const counted of [6, 12]) {
+      w = rebaseTotals({ ...w, limits: [{ kind: 'seven_day', percentUsed: 1, resetsAt: W2 }], spent: w.spent + 6, modelSpent: bookModel(w.modelSpent, 'Fable', 6, W2) })
+      expect(fableUsdSince(w, w.totalFrom.seven_day.fable)).toBe(counted)
+    }
+  })
+
   test("Fable's points: by rate, by cost share, never above the parent, at least 0.1", () => {
     expect(fableShare({ Fable: 258.4, Opus: 41.7, Haiku: 16.7 }, 42, 0.12)).toBe(31)
     expect(fableShare({ Fable: 0.8, Haiku: 0.1 }, 6, undefined)).toBe(5.3)
@@ -1686,6 +1763,9 @@ describe('Fable helpers', () => {
     const bare = { limits: [{ kind: 'session', percent: 5, resets_at: null }, { kind: 'weekly_scoped', percent: 3, resets_at: 1795640399, scope: { model: { display_name: 'Fable' } } }] }
     expect(serverLimits(JSON.stringify(bare))).toEqual({ limits: [{ kind: 'weekly_fable', percentUsed: 3, resetsAt: '2026-11-25T21:00:00.000Z' }] })
     // No Fable listed: none. Another shape, or not JSON: unknown (keep what we have).
+    // One decimal, as the engine's readings: the figure and its color then agree at 75, 90 and 100.
+    const fine = { limits: [{ kind: 'session', percent: 89.96, resets_at: 1791676800 }, { kind: 'weekly_all', percent: 100.04, resets_at: 1791676800 }] }
+    expect(serverLimits(JSON.stringify(fine))?.limits.map(l => l.percentUsed)).toEqual([90, 100])
     expect(serverLimits(JSON.stringify({ limits: [] }))).toEqual({ limits: [] })
     expect(serverLimits(JSON.stringify({ five_hour: {} }))).toBeUndefined()
     expect(serverLimits('<html>')).toBeUndefined()
@@ -1783,6 +1863,20 @@ describe('Fable helpers', () => {
     expect(totalOf(w, w.limits[1]!)).toBe(0)
     // Nothing changed: the same object (no write, no redraw).
     expect(rebaseTotals(w)).toBe(w)
+  })
+
+  test("one call settles a total's start, whatever it starts from", () => {
+    const base = { now: NOW, limitsAsOf: null, limitsAt: NOW, spent: 10, rates: {}, modelSpent: { usd: { Fable: 4 } } }
+    const five = { kind: 'five_hour', percentUsed: 3, resetsAt: '2026-10-10T17:30:00Z' }
+    const starts = [
+      { totalFrom: {}, limits: [{ kind: 'five_hour', percentUsed: 0, isReset: true }] },
+      { totalFrom: { five_hour: { spent: 10, fable: 4, isReset: true } }, limits: [five] },
+      { totalFrom: { five_hour: { spent: 4, fable: 1, pct: 80, resetsAt: '2026-10-10T08:00:00Z' } }, limits: [five] },
+    ]
+    for (const start of starts) {
+      const once = rebaseTotals({ ...base, ...start } as never)
+      expect(rebaseTotals(once)).toBe(once)
+    }
   })
 
   test('a row too wide drops its pieces in order', () => {

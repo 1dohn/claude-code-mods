@@ -207,17 +207,13 @@ const readUsage = (w: Weather, usage: Usage, now: number, fresh: boolean): Weath
   // and what is held may be newer: another session's reading, or the account's own answer.
   const isNew = raw.length > 0 && (fresh || seen !== w.seen)
   let limits = w.limits
-  let turnStartLimits = w.turnStartLimits
   if (isNew) {
     const live = raw.map(l => {
       const held = w.limits.find(x => x.kind === l.kind)
       if (!held || !isSameReading(held, l) || held.percentUsed <= l.percentUsed) return l
-      // Two sources can round a point apart: the higher stands.
-      if (held.percentUsed - l.percentUsed <= 1) return { ...l, percentUsed: held.percentUsed }
-      // Lower in the same window is no reset: the running turn counts from it.
-      const start = turnStartLimits?.[l.kind]
-      if (start !== undefined && start > l.percentUsed) turnStartLimits = { ...turnStartLimits, [l.kind]: l.percentUsed }
-      return l
+      // Lower in the same window: the higher stands. A % only grows until its window resets, and the engine's
+      // reading is from when the reply began: what is held (another session's, the account's own answer) is newer.
+      return { ...l, percentUsed: held.percentUsed }
     })
     // The Fable limit comes from the account's usage answer (askServer), never in a reading: kept.
     limits = [...live, ...w.limits.filter(l => isFableKind(l.kind) && !live.some(x => x.kind === l.kind))]
@@ -234,7 +230,6 @@ const readUsage = (w: Weather, usage: Usage, now: number, fresh: boolean): Weath
     isEstimate: usage.context.tokens === undefined && w.isEstimate,
     // A reading stays put after its window resets: fresh again.
     limits: reviveLimits(limits, now),
-    turnStartLimits,
     limitsAsOf: isNew ? null : w.limitsAsOf,
     // The first reading a session ever sees may be an old one: its age is not known.
     limitsAt: isNew && (fresh || w.seen !== '') ? now : w.limitsAt,
@@ -249,7 +244,10 @@ const sharable = (limits: readonly Limit[]): Limit[] => limits.filter(l => l.kin
 /** Another session's newer reading, where it says more than this one holds. */
 const withReading = (w: Weather, saved: Saved, now: number): Weather => {
   const limits = mergeLimits(w.limits, reviveLimits(sharable(saved.limits), now), now)
-  return { ...w, limits: limits === w.limits ? w.limits : [...limits], limitsAt: Math.max(w.limitsAt, saved.at) }
+  // `now` too: a session whose own reads all failed has no other clock reading for the time left.
+  // (The reading's time moves only with a reading taken: an older or lower one says nothing about ours.)
+  const took = limits !== w.limits
+  return { ...w, limits: took ? [...limits] : w.limits, limitsAt: took ? Math.max(w.limitsAt, saved.at) : w.limitsAt, now: Math.max(w.now, now) }
 }
 
 /**
@@ -266,6 +264,7 @@ const withAnswer = (w: Weather, answer: Server, now: number): Weather => {
     limitsAt: merged === own ? w.limitsAt : Math.max(w.limitsAt, answer.at),
     fableAllowance: answer.allowance ?? null,
     serverAt: Math.max(w.serverAt, answer.at),
+    now: Math.max(w.now, now),
   }
   // Between turns, the last turn's figures follow the truer reading.
   return merged !== own && next.turnStartSpent === null && next.lastStart ? withLast(next, next.lastStart) : next
@@ -306,7 +305,11 @@ const withModel = (w: Weather, id: string): Weather => {
   if (next === null) return w
   const prev = w.model === null ? null : fmtModel(w.model)
   // An alias resolving ("opusplan" → "Opus 5.5") is no switch.
-  if (prev === null || (isAlias(prev) && !isAlias(next))) return { ...w, model: id }
+  if (prev === null || (isAlias(prev) && !isAlias(next))) {
+    // The alias turned out to be the model switched from: no switch after all.
+    const isBack = w.switchedFrom !== null && sameModel(w.switchedFrom, next)
+    return isBack ? { ...w, model: id, switchedFrom: null, switchSeen: false } : { ...w, model: id }
+  }
   // The same model: keep the fuller name ("Opus 5.5" over the alias "Opus").
   if (sameModel(prev, next)) return next.length >= prev.length ? { ...w, model: id } : w
   const from = w.switchedFrom !== null && !w.switchSeen ? w.switchedFrom : prev
