@@ -209,6 +209,18 @@ describe('asks: only a dialog that waits for you', () => {
     expect(plays).toHaveLength(1)
   })
 
+  test('alerts that arrive at the same moment play once', async ($, on) => {
+    const { clock, plays } = setup(on)
+    await Promise.all([$.classic.Notification(permissionNotice), $.classic.Notification(planReminder)])
+    expect(plays).toHaveLength(1)
+    // A finish that settles while a dialog's alert is still being checked, too.
+    await clock.advance(COOLDOWN_MS)
+    await works($, clock)
+    await $.classic.Stop(stop)
+    await Promise.all([clock.advance(SETTLE_MS), $.classic.Notification(permissionNotice)])
+    expect(plays).toHaveLength(2)
+  })
+
   test('an ask in the middle of short work plays, the finish after it does not', async ($, on) => {
     const { clock, plays } = setup(on)
     await asked($, clock, 6000)
@@ -446,6 +458,16 @@ describe('one sound across windows', () => {
     await $.classic.Notification(relays[0]!)
     expect(plays).toHaveLength(1)
   })
+
+  test("a recorded time ahead of now does not hide this window's own last play", async ($, on) => {
+    // The store keeps a time from before the clock was set back: it can be read, not written.
+    const { clock, plays } = setup(on, [], undefined, Object.freeze({ [LAST_PLAYED_KEY]: START + 60_000 }))
+    await $.classic.Notification(relays[0]!)
+    await clock.advance(1000)
+    await $.classic.Notification(relays[1]!)
+    await $.classic.Notification(permissionNotice)
+    expect(plays).toHaveLength(1)
+  })
 })
 
 // The person's files, as fs.read hands them back; any other path is missing.
@@ -474,6 +496,8 @@ describe('the sound option', () => {
     expect(mimeOf('/a/b.aif')).toBe('audio/aiff')
     expect(mimeOf('/a/b.ogg')).toBeUndefined()
     expect(mimeOf('/a/noext')).toBeUndefined()
+    // Not a word every object knows, nor a bare name with no dot.
+    for (const path of ['/a/b.constructor', '/a/b.__proto__', '/a/b.toString', 'wav', '/a.b/mp3']) expect(mimeOf(path)).toBeUndefined()
   })
 
   test('plays your own file in place of the tag', { options: { sound: '/music/done.mp3' } }, async ($, on) => {

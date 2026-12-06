@@ -47,16 +47,19 @@ export const LAST_RELAYED_KEY = 'lastRelayedAt'
 export const RELAY_COVER_MS = 10_000
 
 // The formats `afplay` plays, by extension, for the `sound` option's file.
-const MIME: Record<string, string> = {
-  wav: 'audio/wav',
-  mp3: 'audio/mpeg',
-  m4a: 'audio/mp4',
-  aiff: 'audio/aiff',
-  aif: 'audio/aiff',
-}
+// A Map, not an object: `b.constructor` must not find what every object has.
+const MIME = new Map([
+  ['wav', 'audio/wav'],
+  ['mp3', 'audio/mpeg'],
+  ['m4a', 'audio/mp4'],
+  ['aiff', 'audio/aiff'],
+  ['aif', 'audio/aiff'],
+])
 
-export const mimeOf = (path: string): string | undefined =>
-  MIME[path.slice(path.lastIndexOf('.') + 1).toLowerCase()]
+export const mimeOf = (path: string): string | undefined => {
+  const dot = path.lastIndexOf('.')
+  return dot < 0 ? undefined : MIME.get(path.slice(dot + 1).toLowerCase())
+}
 
 let lastPlayedAt = -Infinity
 let lastRelayedAt = -Infinity
@@ -108,13 +111,25 @@ const within = (now: number, at: number, ms: number) => now - at >= 0 && now - a
 // mostly played already, so a play in any window counts against it.
 type Why = 'done' | 'ask' | 'relay'
 
-async function play($: EngineInterface, why: Why) {
+// One play at a time. Between a play's check and its record it waits (for the
+// clock, the store), so two alerts at the same moment would both pass the check.
+let lastPlay: Promise<unknown> = Promise.resolve()
+
+function play($: EngineInterface, why: Why): Promise<void> {
+  const mine = lastPlay.then(() => playNow($, why))
+  lastPlay = mine.catch(() => {})
+  return mine
+}
+
+async function playNow($: EngineInterface, why: Why) {
   const now = await $.clock.now()
-  const last = why === 'relay' ? Math.max(lastPlayedAt, await shared($, LAST_PLAYED_KEY)) : lastPlayedAt
-  if (within(now, last, COOLDOWN_MS)) return
+  // Each time is checked alone, never the later of two: a stored time ahead of
+  // now (the clock was set back) counts as never, and must not hide this window's own.
+  if (within(now, lastPlayedAt, COOLDOWN_MS)) return
+  if (why === 'relay' && within(now, await shared($, LAST_PLAYED_KEY), COOLDOWN_MS)) return
   if (why === 'ask') {
-    const relayed = Math.max(lastRelayedAt, await shared($, LAST_RELAYED_KEY))
-    if (within(now, relayed, RELAY_COVER_MS)) return
+    if (within(now, lastRelayedAt, RELAY_COVER_MS)) return
+    if (within(now, await shared($, LAST_RELAYED_KEY), RELAY_COVER_MS)) return
   }
   lastPlayedAt = now
   if (why === 'relay') lastRelayedAt = now
