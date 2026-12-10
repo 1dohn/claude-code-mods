@@ -39,8 +39,6 @@ export type Weather = {
   tokens: number | null
   /** The model's context window in tokens; 0 before the first measurement. */
   window: number
-  /** Context tokens at which auto-compact runs: `compactWindow` less the buffer kept for the summary; null when off or not read yet. */
-  compactAt: number | null
   /** The auto-compact window (`/autocompact`, the settings, the model): what line 1 measures to; null when off or not read yet. */
   compactWindow: number | null
   /** Auto-compact is on; null before it was read. Off: line 1 measures to `window` and says so. */

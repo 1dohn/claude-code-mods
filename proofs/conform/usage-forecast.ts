@@ -2,6 +2,7 @@
 // and against the Lean model's table where there is one. Run by proofs/run.sh.
 import * as W from '../../usage-forecast/hooks/weather'
 import * as R from '../../usage-forecast/hooks/rows'
+import * as S from '../../usage-forecast/hooks/state'
 import { check, done, leanTable, rng } from './lib'
 declare const console: any, require: any
 
@@ -41,18 +42,6 @@ for (let p = -100; p <= 5000; p++) {
 for (let cols = -5; cols <= 400; cols++) {
   const w = R.barWidth(cols)
   check('uf-C14', Number.isInteger(w) && w >= 10 && w <= 30, () => `barWidth(${cols}) = ${w}`)
-}
-
-// uf-D1: turnsLeft is null or a whole number from 1 (20 000 seeded histories).
-{
-  const r = rng(1)
-  for (let i = 0; i < 20_000; i++) {
-    const hist = Array.from({ length: Math.floor(r() * 14) }, () => Math.floor(r() * 300_000))
-    const tokens = Math.floor(r() * 400_000)
-    const at = r() < 0.1 ? null : Math.floor(r() * 400_000)
-    const n = W.turnsLeft(hist, tokens, at)
-    check('uf-D1', n === null || (Number.isInteger(n) && n >= 1), () => `turnsLeft(${hist}, ${tokens}, ${at}) = ${n}`)
-  }
 }
 
 // uf-E1: under a minute, or negative, reads "<1m"; from a minute on it never does.
@@ -148,16 +137,9 @@ for (let ms = -200_000; ms <= 200_000; ms += 37) check('uf-E1', (W.fmtLeft(ms) =
   }
 }
 
-// uf-H4, uf-H5: the switch note, over every state reachable with 7 model ids. `withModel` is not exported:
-// its text is taken from register.tsx as it is (types cut), so this runs the real rule.
+// uf-H4, uf-H5: the switch note, over every state reachable with 7 model ids (the real `withModel`, hooks/state.ts).
 {
-  const src: string = require('fs').readFileSync('../usage-forecast/hooks/register.tsx', 'utf8')
-  const from = src.indexOf('const withModel = (w: Weather, id: string): Weather => {')
-  const to = src.indexOf('\n}\n', from)
-  const body = src.slice(src.indexOf('{', src.indexOf('=>', from)), to + 2)
-  const withModel = new Function('fmtModel', 'isAlias', 'sameModel', 'w', 'id', body.replace(/^\{/, '').replace(/\}$/, '')) as (...a: unknown[]) => any
-  const run = (w: unknown, id: string) => withModel(W.fmtModel, W.isAlias, W.sameModel, w, id)
-  check('uf-H5', from > 0 && to > from, () => 'withModel not found in register.tsx')
+  const run = (w: unknown, id: string) => S.withModel(w as never, id) as any
   const IDS = ['opus', 'claude-opus-5-5', 'claude-opus-4-8', 'sonnet', 'claude-sonnet-5-5', 'claude-fable-5-2', 'opusplan']
   type St = { model: string | null; effort: null; switchedFrom: string | null; switchSeen: boolean }
   const seen = new Set<string>()

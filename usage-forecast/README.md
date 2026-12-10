@@ -15,7 +15,6 @@ A live "weather report" above the prompt: how full Claude's memory is, and how m
 | `20%`  `81.8k / 400k` | Tokens used out of the auto-compact window (`/autocompact`, your settings, your account or the model; else the model's whole window). Claude compacts a little before its end: it keeps a buffer (33k) free to write the summary, so 400k compacts at 367k, about 92%. A token is a small piece of text, about ¾ of a word. With auto-compact off: out of the model's whole window, and `no auto-compact`. |
 | `▁▁▂▂▃▆······` | A chart of the last 12 turns, on the same scale. Dots are turns not taken yet. |
 | `▲ +1.8k last turn` | What your last turn added. `▼ −N compacted · +0.4%` means a compaction shrank it; the % is what the compaction itself cost of your Session limit. |
-| `compacts in 24 turns` | At the pace your recent turns grew, how many more until it compacts (at 367k, not 400k; red at `next turn`). Shown once two turns have grown. |
 | `⑂ 2` | Only when there's no room for the agents line: how many agents you have. |
 
 | Forecast | Of the auto-compact window |

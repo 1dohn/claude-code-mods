@@ -32,10 +32,9 @@ import {
   typedEffort,
   usageCells,
   weatherFor,
-  turnsLeft,
-  fmtTurnsLeft,
 } from '../hooks/weather'
 import { fableUsdSince, limitRows, rebaseTotals, totalOf } from '../hooks/rows'
+import { EMPTY, withoutLimits, withTurnStart } from '../hooks/state'
 
 const NOW = Date.parse('2026-10-10T10:00:00Z')
 const props = (isWorking: boolean) => ({
@@ -67,19 +66,6 @@ describe('helpers', () => {
     // Auto-compact off: no compaction comes, the window fills.
     expect(weatherFor(95, false).word).toBe('Window full soon')
     expect(weatherFor(80, false).word).toBe('Storm warning')
-  })
-
-  test('turns left to the compaction', () => {
-    // Grew 20k a turn: 80k left is 4 turns; past the point it is the next one.
-    expect(turnsLeft([40000, 60000, 80000], 80000, 160000)).toBe(4)
-    expect(turnsLeft([40000, 60000, 80000], 170000, 160000)).toBe(1)
-    // A shrink (a compaction) is left out of the average.
-    expect(turnsLeft([40000, 60000, 10000, 30000], 30000, 160000)).toBe(7)
-    // Off, or one growth only: nothing to tell.
-    expect(turnsLeft([40000, 60000, 80000], 80000, null)).toBeNull()
-    expect(turnsLeft([40000, 60000], 60000, 160000)).toBeNull()
-    expect(fmtTurnsLeft(1)).toBe('compacts next turn')
-    expect(fmtTurnsLeft(4)).toBe('compacts in 4 turns')
   })
 
   test('token counts', () => {
@@ -174,6 +160,16 @@ describe('helpers', () => {
     expect(sameModel('Opus', 'Sonnet 5.5')).toBe(false)
   })
 
+  // uf-I6 (proofs/conform/usage-forecast-sim.ts): the limits left mid-turn; the turn's Fable count had no start,
+  // so its Fable $ read 0 for the rest of the turn when they came back.
+  test('limits that leave mid-turn keep the turn starts together', () => {
+    const inTurn = withTurnStart({ ...EMPTY, spent: 3, modelSpent: { usd: { Fable: 2 } } }, undefined, undefined, 0)
+    const gone = withoutLimits(inTurn)
+    expect([gone.turnStartSpent, gone.turnStartFable]).toEqual([3, 0])
+    const idle = withoutLimits({ ...EMPTY, spent: 3 })
+    expect([idle.turnStartSpent, idle.turnStartFable]).toEqual([null, null])
+  })
+
   test('own spend only grows: a new ledger counts afresh, a stale reading adds nothing', () => {
     const at = NOW
     expect(addSpend({ usd: null, spent: 0, costFrom: null }, 4, at)).toEqual({ usd: 4, spent: 0, costFrom: at })
@@ -253,7 +249,7 @@ describe('band', () => {
     expect(await ui.find({ type: 'Text', text: /window reset/ })).toBeDefined()
   })
 
-  test('measured to the auto-compact window, turns left to its trigger; off, to the model window', async ($, on) => {
+  test('measured to the auto-compact window; off, to the model window', async ($, on) => {
     mock.clock(on, { now: NOW })
     blankBand(on)
     mock.store(on)
@@ -282,7 +278,8 @@ describe('band', () => {
     expect(await ui.find({ type: 'Text', text: /☁ Clouds gather/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /\b44%/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /80k \/ 180k/ })).toBeDefined()
-    expect(await ui.find({ type: 'Text', text: /^compacts in 4 turns$/ })).toBeDefined()
+    // No turns-left forecast (taken out Dec 10 2026).
+    expect(await ui.find({ type: 'Text', text: /compacts/ })).toBeUndefined()
 
     // Turned off in /config: the next turn's reading measures to the window and says so.
     on_ = false
@@ -292,6 +289,100 @@ describe('band', () => {
     expect(await off.find({ type: 'Text', text: /190k \/ 200k/ })).toBeDefined()
     expect(await off.find({ type: 'Text', text: /no auto-compact/ })).toBeDefined()
     expect(await off.find({ type: 'Text', text: /compacts/ })).toBeUndefined()
+  })
+
+  test('a new auto-compact window shows at once: /autocompact, the /config toggle, another session within a minute', async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    blankBand(on)
+    mock.store(on)
+    // What the engine's settings hold now; each change below is the engine's, the mod only reads it.
+    let compact: { window: number; on: boolean } = { window: 180000, on: true }
+    on('session.usage', () => ({
+      value: {
+        startedAt: NOW,
+        context: {
+          window: 1000000,
+          tokens: 40000,
+          breakdown: {
+            totalTokens: 40000,
+            rawMaxTokens: compact.on ? compact.window : 1000000,
+            isAutoCompactEnabled: compact.on,
+            ...(compact.on ? { autoCompactThreshold: compact.window - 20000 } : {}),
+          },
+        },
+        rateLimits: [],
+      },
+    }) as never)
+    on('session.start', () => ({ cwd: '/' }) as never)
+    on('command.run', () => ({}) as never)
+    on('config.set', ($, e) => ({ value: e.value }))
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+    const shows = async (text: RegExp) => (await (await $.ui.mount({ ...band, props: props(false) })).find({ type: 'Text', text })) !== undefined
+    expect(await shows(/40k \/ 180k/)).toBe(true)
+
+    // /autocompact 300k: no turn needed.
+    compact = { window: 300000, on: true }
+    await $.command.run({ command: 'autocompact', args: '300k' } as never)
+    expect(await shows(/40k \/ 300k/)).toBe(true)
+
+    // Off in /config.
+    compact = { window: 300000, on: false }
+    await $.config.set({ key: 'autoCompact', value: false } as never)
+    expect(await shows(/40k \/ 1M/)).toBe(true)
+    expect(await shows(/no auto-compact/)).toBe(true)
+
+    // Another session (or a hand edit) changed the shared settings: the minute's look picks it up.
+    compact = { window: 500000, on: true }
+    expect(await shows(/no auto-compact/)).toBe(true)
+    await clock.advance(60_000)
+    expect(await shows(/40k \/ 500k/)).toBe(true)
+    expect(await shows(/no auto-compact/)).toBe(false)
+  })
+
+  // uf-I2 (proofs/tla/Compact.parallel.broken.cfg): the minute's read answered before /autocompact, and landed after it.
+  test("an older read of the auto-compact window never lands over a newer one", async ($, on) => {
+    const clock = mock.clock(on, { now: NOW })
+    blankBand(on)
+    mock.store(on)
+    let window = 180000
+    // While `hold` is set, a read of the window answers at once (the setting as it is then) but waits to return.
+    let hold: Promise<void> | null = null
+    let held = 0
+    on('session.usage', async ($, e) => {
+      const at = window
+      if (hold && (e as { breakdown?: string }).breakdown) {
+        held++
+        await hold
+      }
+      return {
+        value: {
+          startedAt: NOW,
+          context: { window: 1000000, tokens: 40000, breakdown: { totalTokens: 40000, rawMaxTokens: at, isAutoCompactEnabled: true } },
+          rateLimits: [],
+        },
+      } as never
+    })
+    on('session.start', () => ({ cwd: '/' }) as never)
+    on('command.run', () => ({}) as never)
+    await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
+    const shows = async (text: RegExp) => (await (await $.ui.mount({ ...band, props: props(false) })).find({ type: 'Text', text })) !== undefined
+    expect(await shows(/40k \/ 180k/)).toBe(true)
+
+    let release = () => {}
+    hold = new Promise(r => (release = r))
+    await clock.advance(60_000)
+    for (let i = 0; i < 50 && held === 0; i++) await Promise.resolve()
+    expect(`reads held: ${held}`).toBe('reads held: 1')
+    // /autocompact 300k while the minute's read (of 180k) is on its way.
+    hold = null
+    window = 300000
+    const cmd = $.command.run({ command: 'autocompact', args: '300k' } as never)
+    for (let i = 0; i < 50; i++) await Promise.resolve()
+    release()
+    await cmd
+    for (let i = 0; i < 50; i++) await Promise.resolve()
+    expect(await shows(/40k \/ 180k/) ? 'the older 180k' : 'the newer one').toBe('the newer one')
+    expect(await shows(/40k \/ 300k/)).toBe(true)
   })
 
   test('start count uses the /context count, and the local estimate if that fails', async ($, on) => {
@@ -307,7 +398,8 @@ describe('band', () => {
     on('session.start', () => ({ cwd: '/' }) as never)
     await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true } as never)
 
-    expect(asked).toEqual(['full', 'summary'])
+    // The count's fallback, then where auto-compact runs (read on its own, one read at a time).
+    expect(asked).toEqual(['full', 'summary', 'summary'])
     const ui = await $.ui.mount({ ...band, props: props(false) })
     expect(await ui.find({ type: 'Text', text: /\b15%/ })).toBeDefined()
     expect(await ui.find({ type: 'Text', text: /30k \/ 200k/ })).toBeDefined()

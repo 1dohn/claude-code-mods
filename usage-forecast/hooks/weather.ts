@@ -20,22 +20,6 @@ export const weatherFor = (pct: number, autoCompact = true): Level => {
 /** What line 1 measures to: the auto-compact window when known, else the model's window. */
 export const roomOf = (window: number, compactWindow: number | null): number => compactWindow ?? window
 
-/**
- * Turns until auto-compact, from the average growth of the last turns that grew (up to 6; at least 2 seen):
- * 1 means the next turn. null when there is no point to reach or too few turns.
- */
-export const turnsLeft = (history: readonly number[], tokens: number, compactAt: number | null): number | null => {
-  if (compactAt === null) return null
-  const ups: number[] = []
-  for (let i = history.length - 1; i > 0 && ups.length < 6; i--) if (history[i]! > history[i - 1]!) ups.push(history[i]! - history[i - 1]!)
-  if (ups.length < 2) return null
-  const growth = ups.reduce((a, b) => a + b, 0) / ups.length
-  return Math.max(1, Math.ceil(Math.max(0, compactAt - tokens) / growth))
-}
-
-/** "compacts next turn", "compacts in 6 turns". */
-export const fmtTurnsLeft = (n: number): string => (n <= 1 ? 'compacts next turn' : `compacts in ${n} turns`)
-
 export const percentOf = (tokens: number, window: number): number =>
   window > 0 ? Math.round((tokens / window) * 100) : 0
 

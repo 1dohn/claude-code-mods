@@ -20,7 +20,7 @@ A proof tool proves its model, not the TypeScript. What ties each model to the c
 `conform` = the real function was run against the model on every case; `replay` = the counterexample was run on
 the real code. Numbers are whole tenths or integers in the models, not JS floats.
 
-Files: `W` = usage-forecast/hooks/weather.ts, `R` = rows.ts, `G` = register.tsx, `P` = producer-tag/hooks/register.ts;
+Files: `W` = usage-forecast/hooks/weather.ts, `R` = rows.ts, `S` = state.ts, `L` = line1.ts, `G` = register.tsx, `P` = producer-tag/hooks/register.ts;
 pixel-office files by name.
 
 ## producer-tag (16)
@@ -44,87 +44,107 @@ pixel-office files by name.
 | pt-P15 | `HOME` is set for a `~/` sound path (else the tag plays) | P:75 | read | holds: with no `HOME` the read fails and the bundled tag plays (test "a missing file plays the default tag" covers that path) |
 | pt-P16 | a Stop's `block` is the answer of the hooks beneath | P:184 | – | assumption |
 
-## usage-forecast (77)
+## usage-forecast (97)
 
 | Id | Rule | Relies on | How | Result |
 |---|---|---|---|---|
-| uf-A1 | in one window, the shown % of a limit never goes down | W:272, G:211-224 | Lean `merge_same_window_never_down`, `merge_down_only_for_a_later_window`; TLA+ `Limits` (NeverDown), `Limits.late.broken`; test | **broken → fixed**: the merge never lowered a % in one window (proved), but `readUsage` took the engine's reading when it was over 1 point lower, and the engine's is from when the reply BEGAN: another session's 55% dropped to 31%. Fix: a lower reading in the same window is not taken, the higher stands. Test "a shown % never goes down in one window"; all 65 341 871 states with late readings (2 sessions, 3 clock steps, 4 points) |
-| uf-A2 | the merged result does not depend on arrival order | G:251, 262 | Lean `merge_order_matters` (counterexample), `merge_order_free`; replay | **by design**: with reset times 25 min apart twice (10:00, 10:25, 10:50) the order changes the result (30% or 40%, replayed). Real reset times of one window are within seconds: then order does not matter (proved under `chains`) |
-| uf-A3 | `mergeLimits` returns its first argument itself when nothing is taken; merging twice changes nothing | G:252, 266 | Lean `merge_keeps_own`, `merge_idempotent`, `takes_self` | proved |
-| uf-A4 | a reading with no reset time never replaces one that has it; a "reset" reading is never taken over a held kind | W:270-271 | Lean `no_reset_never_replaces`, `reset_reading_never_taken`, `revived_never_taken` | proved |
-| uf-A5 | stored values have their declared shape | G:373, 469… | – | assumption |
-| uf-A6 | two sessions whose readings carry the same time end up agreeing | G:376, 504 | reasoned from `saveLimits`' strict `>`; TLA+ `Limits` has it as a reachable state | **broken, left open**: two readings in the same millisecond with different % never converge. Needs a stopped clock (tests); it ends at the next reading |
-| uf-A7 | `limitsAt` is the time the held reading was taken | G:240, 252 | TLA+ `Limits.honest` (Honest), `Limits.honest.broken`; test | **broken → fixed**: `withReading` moved `limitsAt` to another session's time with nothing taken: an old 32% was then stored as read at the newer time. Fix: the time moves only when a reading is taken. Test "a reading is not passed off as newer than it is"; all 48 370 083 states with readings that are current when a reply ends. (The engine's own reading is older than its stamp: from when the reply began. An engine fact, see uf-A1) |
-| uf-A8 | `limitsAt` never goes back | G:240 | TLA+ `Limits`, `Limits.honest` (AtNeverBack) | all states |
-| uf-A9 | the store's `lastLimits` is the newest reading of any session | G:373-377 | TLA+ `Limits.store.open` (StoreNewest) | **broken, left open**: get then set with no compare-and-set: a slower session's older reading can land last. The store has no such call; the next reading or account answer heals it |
-| uf-A10 | a stored time is never in the future | G:376, 471 | reasoned: every stored time is a `$.clock.now()` | **broken, left open**: only if the computer's clock is set back. The account is then not asked until the clock catches up |
+| uf-A1 | in one window, the shown % of a limit never goes down | W:256, S:161-175 | Lean `merge_same_window_never_down`, `merge_down_only_for_a_later_window`; TLA+ `Limits` (NeverDown), `Limits.late.broken`; test | **broken → fixed**: the merge never lowered a % in one window (proved), but `readUsage` took the engine's reading when it was over 1 point lower, and the engine's is from when the reply BEGAN: another session's 55% dropped to 31%. Fix: a lower reading in the same window is not taken, the higher stands. Test "a shown % never goes down in one window"; all 65 341 871 states with late readings (2 sessions, 3 clock steps, 4 points) |
+| uf-A2 | the merged result does not depend on arrival order | S:204, 213 | Lean `merge_order_matters` (counterexample), `merge_order_free`; replay | **by design**: with reset times 25 min apart twice (10:00, 10:25, 10:50) the order changes the result (30% or 40%, replayed). Real reset times of one window are within seconds: then order does not matter (proved under `chains`) |
+| uf-A3 | `mergeLimits` returns its first argument itself when nothing is taken; merging twice changes nothing | S:204, 216 | Lean `merge_keeps_own`, `merge_idempotent`, `takes_self` | proved |
+| uf-A4 | a reading with no reset time never replaces one that has it; a "reset" reading is never taken over a held kind | W:254-255 | Lean `no_reset_never_replaces`, `reset_reading_never_taken`, `revived_never_taken` | proved |
+| uf-A5 | stored values have their declared shape | G:152, 248… | – | assumption |
+| uf-A6 | two sessions whose readings carry the same time end up agreeing | G:156, 283 | reasoned from `saveLimits`' strict `>`; TLA+ `Limits` has it as a reachable state | **broken, left open**: two readings in the same millisecond with different % never converge. Needs a stopped clock (tests); it ends at the next reading |
+| uf-A7 | `limitsAt` is the time the held reading was taken | S:191, 204 | TLA+ `Limits.honest` (Honest), `Limits.honest.broken`; test | **broken → fixed**: `withReading` moved `limitsAt` to another session's time with nothing taken: an old 32% was then stored as read at the newer time. Fix: the time moves only when a reading is taken. Test "a reading is not passed off as newer than it is"; all 48 370 083 states with readings that are current when a reply ends. (The engine's own reading is older than its stamp: from when the reply began. An engine fact, see uf-A1) |
+| uf-A8 | `limitsAt` never goes back | S:191 | TLA+ `Limits`, `Limits.honest` (AtNeverBack) | all states |
+| uf-A9 | the store's `lastLimits` is the newest reading of any session | G:152-156 | TLA+ `Limits.store.open` (StoreNewest) | **broken, left open**: get then set with no compare-and-set: a slower session's older reading can land last. The store has no such call; the next reading or account answer heals it |
+| uf-A10 | a stored time is never in the future | G:156, 251 | reasoned: every stored time is a `$.clock.now()` | **broken, left open**: only if the computer's clock is set back. The account is then not asked until the clock catches up |
 | uf-A11 | at most one Fable row | R:262-269 | conform (600 seeded states × 181 widths: one Fable row at most) + read `limitRows` | read |
-| uf-A12 | a window past its reset reads 0% with no reset time | W:172-177 | Lean `revived_is_fresh`, `revive_keeps_live` | proved |
-| uf-A13 | the account is asked at most once a minute | G:458-474 | TLA+ `Ask.open` (OncePerMinute); replay tried | **broken, left open**: two sessions can both pass the check before either fetch lands (model). Not reproduced inside one session in the test harness; one ask more a minute at worst |
-| uf-A14 | readings come in whole points (the +1 slack) | W:315 | Lean `slack_is_a_point`, `share_capped` | proved: the turn's share is capped at what the account moved + 1 point, whatever the reading's decimals |
+| uf-A12 | a window past its reset reads 0% with no reset time | W:157-165 | Lean `revived_is_fresh`, `revive_keeps_live` | proved |
+| uf-A13 | the account is asked at most once a minute | G:237-253 | TLA+ `Ask.open` (OncePerMinute); replay tried | **broken, left open**: two sessions can both pass the check before either fetch lands (model). Not reproduced inside one session in the test harness; one ask more a minute at worst |
+| uf-A14 | readings come in whole points (the +1 slack) | W:299 | Lean `slack_is_a_point`, `share_capped` | proved: the turn's share is capped at what the account moved + 1 point, whatever the reading's decimals |
 | uf-B1 | Σ is ≥ 0 or hidden | R:95 | Lean `total_not_negative` | proved |
-| uf-B2 | `spent` never goes down | W:216-217 | Lean `spent_only_grows` | proved |
+| uf-B2 | `spent` never goes down | W:201 | Lean `spent_only_grows` | proved |
 | uf-B3 | a total's start is ≤ `spent`, its Fable part ≥ 0 | R:78-84 | Lean `start_not_ahead` | proved |
 | uf-B4 | a window reset is never counted as usage | R:78-81 | Lean `reset_marks_start` | proved |
-| uf-B5 | one `rebaseTotals` call reaches its fixed point | G:97-98 | Lean `one_pass_was_not_enough`, `settle_is_fixed`; replay | **broken → fixed**: one call left a start unsettled in 3 cases (a new window's start got its % a save later). Fix: the rule runs until it settles. Test "one call settles a total's start, whatever it starts from" |
+| uf-B5 | one `rebaseTotals` call reaches its fixed point | G:57 | Lean `one_pass_was_not_enough`, `settle_is_fixed`; replay | **broken → fixed**: one call left a start unsettled in 3 cases (a new window's start got its % a save later). Fix: the rule runs until it settles. Test "one call settles a total's start, whatever it starts from" |
 | uf-B6 | Fable's Σ counts Fable $ since its parent's start | R:47, 102 | test "Fable's session total starts over with the week" | **broken → fixed**: over a week reset the start kept the old week's Fable $ while the count started over: $12 of Fable spent, $2 counted. Fix: at the new window's first reading the Fable start is 0 again (`rebaseTotals`). Tests in `usage-forecast.test.tsx` (the helper test, and the "since" test now shows the new week's Σ) |
-| uf-B7 | every state change goes through `save` | G:97-98 | read: `update($, weather` appears once, inside `save` (G:98) | read |
+| uf-B7 | every state change goes through `save` | G:57 | read: `update($, weather` appears once, inside `save` (G:57) | read |
 | uf-B8 | a total's starting % comes only from a fresh reading | R:70 | read `rebaseTotals` (`fair`); Lean `rule` keeps `pct` none unless `fair` | read |
-| uf-B9 | /clear, /resume, logout and "no limits" empty the totals | G:1026, 145 | read G:145, G:1032 (`totalFrom: {}`), `rebaseTotals` with no limits | read |
+| uf-B9 | /clear, /resume, logout and "no limits" empty the totals | S:517, 93 | read S:93, G:667 (`totalFrom: {}`), `rebaseTotals` with no limits | read |
 | uf-B10 | a Fable kind never gets a total start | R:74 | read `rebaseTotals`: Fable kinds are skipped before the rule (R:74) | read |
-| uf-B11 | a turn's share never exceeds what the account moved + 1, nor the window | W:315-316 | Lean `share_capped`, `share_capped_no_start`, `fable_part_under_parent` | proved |
-| uf-C1 | `usageCells(pct, w)` is always `w` long | W:72-75 | Lean `cells_are_width`, `full_fits`; conform (123 041 cases, NaN too) | proved, all cases |
-| uf-C2 | the bar's runs add up to exactly the bar width | W:559-587 | conform (36 890 bars) | all cases |
-| uf-C3 | bar parts are rising | W:521, 554 | read `barParts`: each part's `to` is the one before plus a share ≥ 0 | read |
-| uf-C4 | the pace cell is inside the bar | W:567-594 | Lean `pace_cell_inside`; conform (in uf-C2's bars) | proved |
+| uf-B11 | a turn's share never exceeds what the account moved + 1, nor the window | W:299-300 | Lean `share_capped`, `share_capped_no_start`, `fable_part_under_parent` | proved |
+| uf-C1 | `usageCells(pct, w)` is always `w` long | W:56-59 | Lean `cells_are_width`, `full_fits`; conform (123 041 cases, NaN too) | proved, all cases |
+| uf-C2 | the bar's runs add up to exactly the bar width | W:543-572 | conform (36 890 bars) | all cases |
+| uf-C3 | bar parts are rising | W:505, 538 | read `barParts`: each part's `to` is the one before plus a share ≥ 0 | read |
+| uf-C4 | the pace cell is inside the bar | W:552-578 | Lean `pace_cell_inside`; conform (in uf-C2's bars) | proved |
 | uf-C5 | the shown % and its color agree at 75 and 90 | R:159, 214 | replay | **broken → fixed**: the account's 89.96 printed "90%" in the color of under 90. Fix: `serverLimits` rounds to one decimal on reading. Test "rounds the account's answer…" |
 | uf-C6 | "over by" shows a value above 0 | R:215 | replay | **broken → fixed** with uf-C5: 100.04 printed "over by 0%" |
-| uf-C7 | "100%" is never printed before 100 | W:40, 52 | replay: `percentOf(199000, 200000)` = 100 | **by design**: plain rounding to a whole %, 99.5 and up reads 100 |
-| uf-C8 | "-0" never reaches text | W:48, 52 | conform (every `fmtTokens` and `fmtPct` case) | all cases |
-| uf-C9 | `fmtTokens` never prints "1000k" or "1000" | W:45-47 | conform (575 000 token counts); replay | **broken → fixed**: 999 950..999 999 printed "1000k". Fix: "1M" from 999 950. Test in "fmtTokens" |
-| uf-C10 | no division by zero reaches text | W:40, 60, 30… | read: each division is guarded (`max <= 0`, `width <= 0`, `ups.length < MIN`) | read |
+| uf-C7 | "100%" is never printed before 100 | W:24, 36 | replay: `percentOf(199000, 200000)` = 100 | **by design**: plain rounding to a whole %, 99.5 and up reads 100 |
+| uf-C8 | "-0" never reaches text | W:32, 36 | conform (every `fmtTokens` and `fmtPct` case) | all cases |
+| uf-C9 | `fmtTokens` never prints "1000k" or "1000" | W:29-31 | conform (575 000 token counts); replay | **broken → fixed**: 999 950..999 999 printed "1000k". Fix: "1M" from 999 950. Test in "fmtTokens" |
+| uf-C10 | no division by zero reaches text | W:23, 43 | read: each division is guarded (`window > 0`, `max <= 0`) | read |
 | uf-C11 | `weatherFor` always finds a level | W:16 | Lean `level_total`; conform (5 101 values) | proved, all cases. `weatherFor(NaN)` throws: NaN cannot come from the engine's JSON |
 | uf-C12 | the off-word replaces exactly the top level | W:17 | Lean `off_word_is_top`; conform | proved, all cases |
-| uf-C13 | the sparkline glyph index is 0..7 | W:61-62 | Lean `spark_index` | proved |
+| uf-C13 | the sparkline glyph index is 0..7 | W:45-46 | Lean `spark_index` | proved |
 | uf-C14 | `barWidth` is a whole number in 10..30 | R:107 | Lean `bar_width_range`; conform (406 widths) | proved, all cases |
-| uf-D1 | `turnsLeft` is null or a whole number ≥ 1 | W:27-34 | Lean `growth_positive`, `turns_left_at_least_one`; conform (20 000 histories) | proved, all cases |
-| uf-D2 | `tokens` and `compactAt` are on one scale | W:33 | – | assumption |
-| uf-D3 | `compactAt ≤ compactWindow ≤ window` when known | G:1190-1194 | read `compactOf` | **by design**: the mod shows what the engine sends; it never compares the three. A threshold with no window gives `/ <model window>` |
-| uf-D4 | auto-compact off ⇒ no `compactAt`, no `compactWindow` | G:168-169 | Lean `off_has_no_point` | proved |
-| uf-D5 | auto-compact unknown counts as on for the words | G:1189 | read G:1189 | read |
-| uf-D6 | an estimate or unknown tokens gives no forecast; history ≤ 12 | G:1194, W:59-66 | read `turnsLeft` (null under 3 rises) and the history's `slice(-12)` | read |
-| uf-D7 | a breakdown with no on/off flag keeps the old values | G:165, 180 | read `compactOf` (G:165), `readCompact`; test mock note in CLAUDE.md | read |
-| uf-D8 | the forecast text has a bounded width | G:1227 | replay: "compacts in 299997 turns" | **by design**: bounded only by the digits of a token count (6); the band's `fit` drops the piece when narrow |
-| uf-E1 | time left under a minute (or negative) is "<1m" | W:161 | Lean `under_a_minute`; conform (10 811 values) | proved, all cases |
+| uf-D3 | `compactWindow ≤ window` when known | L:51 | read `compactOf` | **by design**: the mod shows what the engine sends; it never compares the two |
+| uf-D4 | auto-compact off ⇒ no `compactWindow` | S:119-124 | Lean `off_has_no_window`; conform (the real `withCompact` = the model, every case of uf-I4) | proved, all cases |
+| uf-D5 | auto-compact unknown counts as on for the words | L:49 | read L:49 | read |
+| uf-D6 | the history holds 12 turns at most | W:`pushHistory`, S:`withTurnEnd` | seeds (`conform/usage-forecast-sim.ts`, every event) + read the `slice(-12)` | seeds |
+| uf-D7 | a breakdown with no on/off flag keeps the old values | S:120, 137 | read `compactOf` (S:120), `readCompact`; test mock note in CLAUDE.md | read |
+| uf-E1 | time left under a minute (or negative) is "<1m" | W:145 | Lean `under_a_minute`; conform (10 811 values) | proved, all cases |
 | uf-E2 | `now` is a real clock time when limit rows are drawn | R:196, 208 | replay | **broken → fixed**: every usage read failing at the start, then an account answer: "20736d 12h" left. Fix: `withAnswer` and `withReading` set `now`. Test "the account's answer alone…" |
 | uf-E3 | `fmtReset` is '' only for a bad date, and only then is "left" skipped | R:207-208 | read `fmtReset`, R:207-208 | read |
-| uf-F1 | `setEffort` returns a level or null, never over the cap | W:125-137 | Lean `effort_under_cap`, `effort_is_a_level`; conform (the real `setEffort` = the model on all 9 072 cases) | proved, all cases |
-| uf-F2 | env wins over typed, typed over saved; a bad env word gives null | W:132-133 | Lean `env_wins`, `typed_wins`, `other_env_names_none`; conform | proved, all cases |
-| uf-F3 | the shown effort is ≤ `maxEffortLevel` | G:806 | read: a reply's own effort is shown as sent (G:812); the cap is applied only to the set level | read |
-| uf-F4 | the effort names are a closed set | W:114 | – | assumption |
-| uf-F5 | a `modelSettings` key matches the model id | W:126-128 | conform (`claude-x[1m]` reads the settings of `claude-x`) + read W:126 | read |
-| uf-F6 | after a real model switch the effort is empty | G:315, 925 | read `withModel` (G:321), conform's reachable states | read |
-| uf-F7 | the settings are written when the command's `next` returns | G:933-942 | – | assumption |
-| uf-F8 | a main reply with no effort clears it | G:806, 814 | read G:812-820 | read |
+| uf-F1 | `setEffort` returns a level or null, never over the cap | W:110-121 | Lean `effort_under_cap`, `effort_is_a_level`; conform (the real `setEffort` = the model on all 9 072 cases) | proved, all cases |
+| uf-F2 | env wins over typed, typed over saved; a bad env word gives null | W:116-117 | Lean `env_wins`, `typed_wins`, `other_env_names_none`; conform | proved, all cases |
+| uf-F3 | the shown effort is ≤ `maxEffortLevel` | G:500 | read: a reply's own effort is shown as sent (G:506); the cap is applied only to the set level | read |
+| uf-F4 | the effort names are a closed set | W:98 | – | assumption |
+| uf-F5 | a `modelSettings` key matches the model id | W:110-112 | conform (`claude-x[1m]` reads the settings of `claude-x`) + read W:110 | read |
+| uf-F6 | after a real model switch the effort is empty | S:271, G:576 | read `withModel` (G:100), conform's reachable states | read |
+| uf-F7 | the settings are written when the command's `next` returns | G:585-593 | – | assumption |
+| uf-F8 | a main reply with no effort clears it | G:500, 507 | read G:506-513 | read |
 | uf-G1 | a limit row is never wider than the band | R:131-135 | conform (600 states × widths 20..200) | **broken, left open**: a row does not fit under 51 columns (the label, bar, % and reset time are never dropped). From 51 on: all cases. Claude Code's own band needs more room than that |
-| uf-G2 | pieces drop in a fixed order | R:112, W:608-615 | conform | all cases (the 600 seeded states) |
+| uf-G2 | pieces drop in a fixed order | R:112, W:593-600 | conform | all cases (the 600 seeded states) |
 | uf-G3 | if one row shows Σ (or `last`), every row that has one shows it | R:148-156 | conform | all cases (the 600 seeded states) |
-| uf-G4 | a piece's text length is its width on screen | W:612 | – | assumption |
+| uf-G4 | a piece's text length is its width on screen | W:596 | – | assumption |
 | uf-G5 | every `last` / Σ text starts with a 3-letter mark | R:125 | conform | all cases (the 600 seeded states) |
-| uf-G6 | a piece shown at a higher level is never wider than the one it replaces | W:610-614 | conform | all cases (the 600 seeded states) |
-| uf-H1 | a main `turn.start` comes before its steps and its end | G:884 | – | assumption |
-| uf-H2 | agent events carry an id; an unknown id is an engine fork | G:562-589 | read G:562-589 | read |
-| uf-H3 | `session.start` runs once per load (one minute timer) | G:649 | – | assumption |
-| uf-H4 | `switchSeen` ⇒ a switch note is held | G:760, 905 | conform (the real `withModel`, all 80 reachable states) | all cases |
-| uf-H5 | "switched from X" never shows while the model is X | G:313, 1197 | conform (same); replay | **broken → fixed**: `/model opusplan` on Opus, resolving to Opus, showed "Opus 5.5 … switched from Opus 5.5". Fix: the note is dropped when the alias resolves to the model switched from. Test "an alias picked on the model it then resolves to leaves no note" |
-| uf-H6 | agent `order` values are unique; each entry is placed once | W:398-405 | conform (2 000 seeded agent sets, cycles and lost parents too) | all cases |
-| uf-H7 | at most 32 forks | G:569 | read G:575 (`slice(-MAX_FORKS)`) | read |
-| uf-H8 | store writes between sessions lose no update | G:522-537 | TLA+ `Limits.store.open` | **broken, left open**: see uf-A9 |
-| uf-H9 | nested state keeps its shape after a hot reload | G:665 | – | assumption |
-| uf-H10 | the reading a turn's end shares is the one it then saves | G:867-872 | read G:867-872; TLA+ `Limits` models share and save as one step | read |
-| uf-H11 | an account answer that is due comes | G:474 | read: `serverDue` is set at each turn end and cleared only by an ask that ran (G:480, 663) | read |
-| uf-H12 | the instance id is unique and survives /clear | G:161, 1001 | read G:161, G:1007 | read |
+| uf-G6 | a piece shown at a higher level is never wider than the one it replaces | W:594-598 | conform | all cases (the 600 seeded states) |
+| uf-H1 | a main `turn.start` comes before its steps and its end | S:445 | – | assumption |
+| uf-H2 | agent events carry an id; an unknown id is an engine fork | G:`ensureLoop`, S:`withLoop` | read | read |
+| uf-H3 | `session.start` runs once per load (one minute timer) | G:378 | – | assumption |
+| uf-H4 | `switchSeen` ⇒ a switch note is held | S:422, 465 | conform (the real `withModel`, all 80 reachable states) | all cases |
+| uf-H5 | "switched from X" never shows while the model is X | S:269, L:13 | conform (same); replay | **broken → fixed**: `/model opusplan` on Opus, resolving to Opus, showed "Opus 5.5 … switched from Opus 5.5". Fix: the note is dropped when the alias resolves to the model switched from. Test "an alias picked on the model it then resolves to leaves no note" |
+| uf-H6 | agent `order` values are unique; each entry is placed once | W:382-389 | conform (2 000 seeded agent sets, cycles and lost parents too) | all cases |
+| uf-H7 | at most 32 forks | S:`withLoop` | read (`slice(-MAX_FORKS)`); seeds (uf-I9) | seeds |
+| uf-H8 | store writes between sessions lose no update | G:298-314 | TLA+ `Limits.store.open` | **broken, left open**: see uf-A9 |
+| uf-H9 | nested state keeps its shape after a hot reload | G:398 | – | assumption |
+| uf-H10 | the reading a turn's end shares is the one it then saves | G:553-557 | read G:553-557; TLA+ `Limits` models share and save as one step | read |
+| uf-H11 | an account answer that is due comes | G:253 | read: `serverDue` is set at each turn end and cleared only by an ask that ran (G:259, 394) | read |
+| uf-H12 | the instance id is unique and survives /clear | S:118, 492 | read S:118, S:498 | read |
 | uf-H13 | the limit kinds are a closed set | R:265-271 | – | assumption |
+| uf-I1 | the band holds the engine's auto-compact window: at rest after this session's `/autocompact` or `/config` change; another session's (or a hand edit's) within a minute | G:`readCompact`, its hooks, the minute timer | TLA+ `Compact` (AtRest), `Compact.nohooks.broken`; tests "a new auto-compact window shows at once…"; a live session (`/autocompact 120k`: `/ 120k` before any prompt) | **broken → fixed** (Dec 10 2026): nothing read the window after `/autocompact` or the `/config` toggle, only after the next turn (seen live: `/ 1M` after the command and a minute later). Fix: `command.run {autocompact}`, `config.set {autoCompact}`, and the minute timer read it |
+| uf-I2 | an older read of the window never lands over a newer one | G:`compactRuns` | TLA+ `Compact.parallel.broken` (violated), `Compact` (holds); Lean `last_read_wins`; replay | **broken → fixed**: found by the model on the first fix: the minute's read answered before `/autocompact` and wrote after the command's own, putting the old window back until the next minute. Replayed (test "an older read of the auto-compact window never lands over a newer one"). Fix: reads run one at a time, in call order |
+| uf-I3 | a window only while auto-compact is on | S:`compactOf`, `withCompact` | Lean `read_keeps_shape`; conform (closed set) and seeds | proved, all cases |
+| uf-I4 | a read of the window writes nothing when nothing moved; a second read changes nothing | S:`withCompact` | Lean `read_twice`; conform (every reachable state × 10 breakdowns, the real function = the model) | proved, all cases |
+| uf-I5 | the start estimate always has a figure | S:`readUsage`, `withFirst`, `withCompaction` | seeds | seeds |
+| uf-I6 | a turn's spend start and Fable start are set together; limit starts only inside a turn | S:`withTurnStart`, `withTurnEnd`, `withoutLimits` | seeds; replay | **broken → fixed**: limits leaving mid-turn (`withoutLimits`) emptied only the Fable start: if they came back that turn, its Fable $ read 0. Fix: in a turn the Fable start is 0 (the count went with the limits). Test "limits that leave mid-turn keep the turn starts together" |
+| uf-I7 | the last turn's start is held only between turns | S:`withTurnStart`, `withTurnEnd`, `withCleared` | seeds | seeds |
+| uf-I9 | forks are unique, at most 32, and never an agent | S:`withLoop`, `withSpawn` | seeds | seeds |
+| uf-I10 | agent `order` values stay unique through spawns, re-spawns and lookups | S:`nextOrder` | seeds | seeds |
+| uf-I11 | 0 ≤ agents' spend ≤ own spend; a compaction's cost ≥ 0 | S:`credit`, `withCompaction` | seeds | seeds |
+| uf-I12 | a turn's start leaves only running and waiting agents | S:`withTurnStart` | seeds | seeds |
+| uf-I13 | every field is defined after any event, a hot reload of a state saved before the newest fields included | S:`reloaded` | seeds | seeds |
+| uf-I14 | `/clear` and `/resume` keep exactly the account's fields (and the auto-compact window); the rest start over | S:`withCleared` | seeds (every field, at every /clear and /resume) | seeds |
+| uf-I15 | line 1 never prints NaN, undefined, null or -0, and shows "a / b" exactly when the window is known | L:`line1` | seeds | seeds |
+| uf-I16 | a main request writes nothing exactly when its model, the switch note and the effort stay (no redraw) | S:`withStep` | conform (every case: 252 states × 7 ids × 6 efforts) | all cases |
+| uf-I17 | a compaction blanks the fill until a reply reports it | S:`withCompaction` | seeds | seeds |
+| uf-I18 | "compacted" is shown only with a change | S:`withTurnEnd` | seeds | seeds |
+| uf-I19 | in one window, a Session or Week % never goes down, through every event (readings, other sessions, the account, /clear, reloads) | S:`readUsage`, `withShared` | seeds (the real reducers; uf-A1 proves the merge) | seeds |
+| uf-I20 | a limit with no reset time never goes down | S:`readUsage` | seeds | **by design**: with no reset time a drop may be a reset, so the engine's own reading is taken as it is. The true rule holds on the seeds: only the engine's own reading lowers it, never another session's or the account's |
+| uf-I21 | the Fable limit never goes down in one window | S:`withAnswer` | seeds | **by design**: it is the account's newest answer as it stands (checked on the seeds); it never goes down only if the account's own % never does (an assumption) |
+| uf-I22 | only `readCompact` writes the auto-compact fields | S:`withCompact`, G:`readCompact` | read: `withCompact` is called only there; `withFirst` no longer sets them; `withCleared` keeps them | read |
+| uf-I23 | the window is read at start and hot reload, a turn's end, a model switch, a compaction, `/autocompact`, the `/config` toggle, and every minute | G:`readCompact` callers | read; tests | read |
+| uf-I24 | the setting is saved when the command's `next` returns | G:`command.run`, `config.set` hooks | live session (`/autocompact 120k`: `/ 120k` at once) | assumption |
 
 ## pixel-office: world and drawing (70)
 

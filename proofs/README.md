@@ -63,4 +63,5 @@ The model file is the name before the first dot (`Limits.late.broken.cfg` runs `
 
 - `VERBOSE=1 node .cache/<script>.cjs` prints the number of cases per rule.
 - `node .cache/pixel-office-sim.cjs 400 2500`: 400 hostile days of 2 500 ticks (the default is 150).
+- `node .cache/usage-forecast-sim.cjs 3000`: 3 000 hostile sessions of usage-forecast's reducers (the default is 400).
 - TLC's log of a model: `.cache/<config name>.tlc.log`.

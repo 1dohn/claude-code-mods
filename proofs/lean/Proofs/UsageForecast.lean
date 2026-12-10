@@ -352,26 +352,46 @@ theorem bar_width_range (cols : Int) : 10 ≤ max 10 (min 30 (cols - 89)) ∧ ma
 /-- uf-C3: Fable's part of the bar never tops its parent's (`fableShare` ends with a `min`). -/
 theorem fable_part_under_parent (parent share : Nat) : min parent (max 1 share) ≤ parent := by omega
 
-/-! ## The forecast -/
+/-! ## Where auto-compact runs (`compactOf`, `withCompact` in hooks/state.ts) -/
 
-/-- The sum of a list of growths, each above 0. -/
-theorem growth_positive (ups : List Nat) (hpos : ∀ u ∈ ups, u > 0) (hlen : ups.length ≥ 2) :
-    ups.sum > 0 := by
-  match ups, hlen with
-  | a :: rest, _ =>
-    have := hpos a (by simp)
-    simp [List.sum_cons]; omega
+/-- The band's auto-compact fields: on (`none` before any read) and its window (`none`: the model's). -/
+structure Held where
+  on : Option Bool
+  win : Option Nat
+  deriving DecidableEq, Repr
 
-/-- uf-D1: `turnsLeft` is at least 1 (`Math.max(1, …)`), and uf-C10: it never divides by zero. -/
-theorem turns_left_at_least_one (x : Nat) : max 1 x ≥ 1 := by omega
+/-- `compactOf`: what one breakdown says (its on/off flag and `rawMaxTokens`). -/
+def compactOf (enabled : Bool) (rawMax : Nat) : Held :=
+  ⟨some enabled, if enabled && rawMax > 0 then some rawMax else none⟩
 
-/-- `compactOf`: (autoCompact, compactAt, compactWindow) from a breakdown. -/
-def compactOf (enabled : Bool) (threshold : Option Nat) (rawMax : Nat) : Bool × Option Nat × Option Nat :=
-  (enabled, if enabled then threshold else none, if enabled && rawMax > 0 then some rawMax else none)
+/-- `withCompact`: a breakdown with no on/off flag (`none`) keeps what is held (uf-D7). -/
+def withCompact (h : Held) : Option (Bool × Nat) → Held
+  | none => h
+  | some (e, r) => compactOf e r
 
-/-- uf-D4: auto-compact off: no point to reach, no window of its own. -/
-theorem off_has_no_point (threshold : Option Nat) (rawMax : Nat) :
-    compactOf false threshold rawMax = (false, none, none) := by simp [compactOf]
+/-- uf-I3: a window only while on. -/
+def Shaped (h : Held) : Prop := h.win ≠ none → h.on = some true
+
+/-- uf-D4: auto-compact off: no window of its own. -/
+theorem off_has_no_window (rawMax : Nat) : (compactOf false rawMax).win = none := by simp [compactOf]
+
+/-- uf-I3: every read keeps the shape, from any shaped state (the empty one is: no window). -/
+theorem read_keeps_shape (h : Held) (b : Option (Bool × Nat)) (hs : Shaped h) : Shaped (withCompact h b) := by
+  cases b with
+  | none => exact hs
+  | some p =>
+    obtain ⟨e, r⟩ := p
+    cases e <;> simp [withCompact, compactOf, Shaped]
+
+/-- uf-I4: a second read of the same breakdown changes nothing. -/
+theorem read_twice (h : Held) (b : Option (Bool × Nat)) : withCompact (withCompact h b) b = withCompact h b := by
+  cases b <;> rfl
+
+/-- uf-I2: reads applied in call order leave the last one's answer, whatever came before
+(`compactRuns`: one at a time, so the last call's read is also the last write). -/
+theorem last_read_wins (h : Held) (bs : List (Option (Bool × Nat))) (e : Bool) (r : Nat) :
+    (bs ++ [some (e, r)]).foldl withCompact h = compactOf e r := by
+  simp [List.foldl_append, withCompact]
 
 /-- uf-E1: time left under a minute, or negative, is "<1m" (`Math.floor(ms / 60000) < 1`). -/
 theorem under_a_minute (ms : Int) : ms / 60000 < 1 ↔ ms < 60000 := by omega

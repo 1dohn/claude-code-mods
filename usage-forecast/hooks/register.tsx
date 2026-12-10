@@ -1,109 +1,64 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register, SessionContextBreakdown, SessionContextUsage, SessionCost, SessionRateLimit } from 'claude-code'
+import type { EngineInterface, Register } from 'claude-code'
 
-import type { Agent, Limit, TurnStart, Weather } from '../types'
-import { fableUsdSince, limitRows, MODEL_COLOR, rebaseTotals, thisDeltaOf, WARN } from './rows'
+import type { Limit, Weather } from '../types'
+import { AGENT_COLOR, line1 } from './line1'
+import { limitRows, MODEL_COLOR, thisDeltaOf } from './rows'
 import {
-  addSpend,
+  EMPTY,
+  reloaded,
+  settle,
+  sharable,
+  withAgent,
+  withAgentEnd,
+  withAnswer,
+  withCleared,
+  withCompact,
+  withCompaction,
+  withFirst,
+  withInstance,
+  withLoop,
+  withMinute,
+  withModel,
+  withoutLimits,
+  withShared,
+  withSpawn,
+  withStep,
+  withTaken,
+  withTurnEnd,
+  withTurnStart,
+  withUsage,
+} from './state'
+import type { Saved, Server, Usage } from './state'
+import {
   AGENT_ICONS,
-  agentEntries,
-  bookModel,
-  endStatus,
-  FABLE,
   FABLE_KIND,
-  fableTurn,
-  familyOf,
+  agentEntries,
   fitItems,
   fmtLeft,
   fmtModel,
   fmtPct,
-  fmtTokens,
-  HISTORY,
-  isAlias,
-  isCostly,
-  isFableKind,
-  isSameReading,
   learnRate,
-  mergeLimits,
   parentOf,
-  percentOf,
-  pushHistory,
-  reviveLimits,
-  sameModel,
   sameWindow,
   serverLimits,
   setEffort,
   shareOf,
-  sparkline,
-  statusOf,
   sumLedgers,
-  turnDelta,
   typedEffort,
-  weatherFor,
-  roomOf,
-  turnsLeft,
-  fmtTurnsLeft,
 } from './weather'
-import type { AgentEntry, Anchor, EffortFacts, ModelLedger, Spend } from './weather'
+import type { AgentEntry, Anchor, EffortFacts, ModelLedger, Piece, Spend } from './weather'
 
-const EMPTY: Weather = {
-  tokens: null,
-  window: 0,
-  compactAt: null,
-  compactWindow: null,
-  autoCompact: null,
-  isEstimate: false,
-  history: [],
-  lastDelta: null,
-  lastDeltaCompacted: false,
-  turnStartTokens: null,
-  compacted: false,
-  limits: [],
-  limitsAsOf: null,
-  limitsAt: 0,
-  seen: '',
-  turnStartLimits: null,
-  lastLimitDelta: {},
-  lastStart: null,
-  instanceId: '',
-  usd: null,
-  costFrom: null,
-  spent: 0,
-  turnStartSpent: null,
-  rates: {},
-  now: 0,
-  model: null,
-  effort: null,
-  switchedFrom: null,
-  switchSeen: false,
-  agents: {},
-  forks: [],
-  agentSpent: 0,
-  compactSpent: 0,
-  lastCompactSpent: null,
-  clearedAt: null,
-  modelSpent: { usd: {} },
-  modelTotals: { usd: {} },
-  turnStartFable: null,
-  lastFableDelta: null,
-  fableSince: null,
-  fableAllowance: null,
-  serverAt: 0,
-  serverDue: false,
-  totalFrom: {},
-}
 const weather = atom({ plugin: 'usage-forecast', key: 'weather' } as const, EMPTY)
 
 /** Every change goes through here: the session totals' starts keep up with the readings (`rebaseTotals`). */
-const save = ($: EngineInterface, change: (w: Weather) => Weather) => update($, weather, cur => rebaseTotals(change(cur)))
+const save = ($: EngineInterface, change: (w: Weather) => Weather) => update($, weather, cur => settle(change(cur)))
 
 // The newest reading any session took (`at`: when it was read), shared so a new session shows it at
 // once and an idle one follows the others. Never the account's Fable limit: that has its own key.
 const STORE_KEY = 'lastLimits'
-type Saved = { limits: Limit[]; at: number }
 // The account's own usage answer, as the last session to ask got it.
 const SERVER_KEY = 'server'
-type Server = { at: number; limits: Limit[]; allowance?: number }
 // Each session's spend under its own key, so no two sessions write one key;
 // the learned rates beside them.
 const SPEND_PREFIX = 'spend.'
@@ -115,8 +70,6 @@ type Rates = Record<string, Anchor>
 // A session idle this long has stopped: its entry goes. One still open re-saves its own daily.
 const DAY_MS = 24 * 60 * 60_000
 const SPEND_TTL_MS = 8 * DAY_MS
-// Another session's saved reading this fresh is a fair baseline for a turn.
-const FRESH_MS = 60_000
 
 // Each session's $ by model family in the parent limit's window, under its
 // own key; and when the count began (`models.since`), written once.
@@ -125,197 +78,23 @@ const SINCE_KEY = 'models.since'
 type ModelEntry = ModelLedger & { at: number }
 type Since = { at: number; resetsAt?: string }
 
-// The account has no limits (any more): nothing to show or compare against.
-const NO_LIMITS = {
-  limits: [],
-  limitsAsOf: null,
-  limitsAt: 0,
-  seen: '',
-  turnStartLimits: null,
-  lastLimitDelta: {},
-  lastStart: null,
-  modelSpent: { usd: {} },
-  modelTotals: { usd: {} },
-  turnStartFable: null,
-  lastFableDelta: null,
-  fableSince: null,
-  fableAllowance: null,
-  serverAt: 0,
-  serverDue: false,
-  totalFrom: {},
-} satisfies Partial<Weather>
-
-const AGENT_COLOR = '#5fb8b4'
-/** "compacts in 6 turns": a calm green, red once it is the next turn. */
-const FORECAST_COLOR = '#8fd3a6'
 const STATE_WORDS = { running: 'running', done: 'done', idle: 'waiting', failed: 'failed', killed: 'stopped' } as const
 const ICON_COLORS = { running: AGENT_COLOR, done: 'green', failed: 'red', killed: undefined, idle: undefined } as const
-// Engine forks seen (compaction, memory), kept so each is looked up once.
-const MAX_FORKS = 32
-
-// `startedAt` tells a new cost ledger (a /clear, a resume) from a stale reading.
-type Usage = { startedAt?: number; context: SessionContextUsage; rateLimits: SessionRateLimit[]; cost?: SessionCost }
-
-// The id this session's spend is saved under. No session.start follows a
-// /clear, so a turn makes one too when the state has none.
-const withInstance = (w: Weather): Weather => (w.instanceId ? w : { ...w, instanceId: crypto.randomUUID() })
-
-/** Where auto-compact runs, from a /context breakdown; nothing when the breakdown is missing. */
-const compactOf = (b: SessionContextBreakdown | undefined): Pick<Weather, 'compactAt' | 'compactWindow' | 'autoCompact'> | {} =>
-  b && typeof b.isAutoCompactEnabled === 'boolean'
-    ? {
-        autoCompact: b.isAutoCompactEnabled,
-        compactAt: b.isAutoCompactEnabled ? (b.autoCompactThreshold ?? null) : null,
-        compactWindow: b.isAutoCompactEnabled && b.rawMaxTokens > 0 ? b.rawMaxTokens : null,
-      }
-    : {}
+// Reads of the auto-compact window, one at a time in call order: side by side, the minute's read could answer
+// before an /autocompact and land after the command's own, putting the old window back (uf-I2, tla/Compact).
+let compactRuns: Promise<unknown> = Promise.resolve()
 
 /**
  * Reads where auto-compact runs now: the settings, the account or the model may move it. A local count (`summary`)
- * that sends no request. A failure keeps what was read before.
+ * that sends no request. A failure keeps what was read before. The only writer of the auto-compact fields.
  */
-async function readCompact($: EngineInterface) {
-  const usage = await $.session.usage({ breakdown: 'summary' }).catch(() => undefined)
-  const found = compactOf(usage?.context.breakdown)
-  if ('autoCompact' in found)
-    await save($, w =>
-      w.compactAt === found.compactAt && w.compactWindow === found.compactWindow && w.autoCompact === found.autoCompact ? w : { ...w, ...found },
-    )
-}
-
-const copyLimits = (limits: readonly SessionRateLimit[]): Limit[] =>
-  limits.map(({ kind, percentUsed, resetsAt }) => (resetsAt === undefined ? { kind, percentUsed } : { kind, percentUsed, resetsAt }))
-
-/**
- * A new reading. What it added is booked to the family of `modelId` (the
- * model that answered; the main loop's by default), in the parent limit's
- * window; with no parent (an API key) nothing is booked. `fresh`: taken right
- * after a reply, so its limits are the newest there are.
- */
-const withUsage = (w: Weather, usage: Usage, now: number, modelId?: string | null, fresh = false): Weather => {
-  const next = readUsage(w, usage, now, fresh)
-  const parent = parentOf(next.limits)
-  if (!parent) return next
-  const family = familyOf(modelId ?? w.model)
-  return { ...next, modelSpent: bookModel(w.modelSpent ?? EMPTY.modelSpent, family, next.spent - w.spent, parent.resetsAt) }
-}
-
-const readUsage = (w: Weather, usage: Usage, now: number, fresh: boolean): Weather => {
-  const raw = copyLimits(usage.rateLimits)
-  const seen = raw.length > 0 ? JSON.stringify(raw) : w.seen
-  // The engine repeats its last reading until a reply brings another. A repeat says nothing new,
-  // and what is held may be newer: another session's reading, or the account's own answer.
-  const isNew = raw.length > 0 && (fresh || seen !== w.seen)
-  let limits = w.limits
-  if (isNew) {
-    const live = raw.map(l => {
-      const held = w.limits.find(x => x.kind === l.kind)
-      if (!held || !isSameReading(held, l) || held.percentUsed <= l.percentUsed) return l
-      // Lower in the same window: the higher stands. A % only grows until its window resets, and the engine's
-      // reading is from when the reply began: what is held (another session's, the account's own answer) is newer.
-      return { ...l, percentUsed: held.percentUsed }
-    })
-    // The Fable limit comes from the account's usage answer (askServer), never in a reading: kept.
-    limits = [...live, ...w.limits.filter(l => isFableKind(l.kind) && !live.some(x => x.kind === l.kind))]
-  }
-  const ledger = usage.cost ? addSpend(w, usage.cost.usd, usage.startedAt, w.clearedAt) : undefined
-  return {
-    ...w,
-    ...ledger,
-    // A /clear's mark is spent once its ledger's first reading is in.
-    clearedAt: ledger && ledger.costFrom !== w.costFrom ? null : w.clearedAt,
-    window: usage.context.window || w.window,
-    // No figure yet keeps what we had: the start estimate, or null after a compaction.
-    tokens: usage.context.tokens ?? w.tokens,
-    isEstimate: usage.context.tokens === undefined && w.isEstimate,
-    // A reading stays put after its window resets: fresh again.
-    limits: reviveLimits(limits, now),
-    limitsAsOf: isNew ? null : w.limitsAsOf,
-    // The first reading a session ever sees may be an old one: its age is not known.
-    limitsAt: isNew && (fresh || w.seen !== '') ? now : w.limitsAt,
-    seen,
-    now,
-  }
-}
-
-/** The limits rates are learned from and other sessions are told: not the account's Fable figure, not a window that reset. */
-const sharable = (limits: readonly Limit[]): Limit[] => limits.filter(l => l.kind !== FABLE_KIND && !l.isReset)
-
-/** Another session's newer reading, where it says more than this one holds. */
-const withReading = (w: Weather, saved: Saved, now: number): Weather => {
-  const limits = mergeLimits(w.limits, reviveLimits(sharable(saved.limits), now), now)
-  // `now` too: a session whose own reads all failed has no other clock reading for the time left.
-  // (The reading's time moves only with a reading taken: an older or lower one says nothing about ours.)
-  const took = limits !== w.limits
-  return { ...w, limits: took ? [...limits] : w.limits, limitsAt: took ? Math.max(w.limitsAt, saved.at) : w.limitsAt, now: Math.max(w.now, now) }
-}
-
-/**
- * The account's own answer: its Fable limit beside the others (or none, when
- * it lists none), and its Session and Week where they say more than the last
- * reply did (a reply's reading is taken before that reply is billed).
- */
-const withAnswer = (w: Weather, answer: Server, now: number): Weather => {
-  const own = w.limits.filter(l => l.kind !== FABLE_KIND)
-  const merged = mergeLimits(own, reviveLimits(sharable(answer.limits), now), now)
-  const next: Weather = {
-    ...w,
-    limits: [...merged, ...reviveLimits(answer.limits.filter(l => l.kind === FABLE_KIND), now)],
-    limitsAt: merged === own ? w.limitsAt : Math.max(w.limitsAt, answer.at),
-    fableAllowance: answer.allowance ?? null,
-    serverAt: Math.max(w.serverAt, answer.at),
-    now: Math.max(w.now, now),
-  }
-  // Between turns, the last turn's figures follow the truer reading.
-  return merged !== own && next.turnStartSpent === null && next.lastStart ? withLast(next, next.lastStart) : next
-}
-
-/**
- * The figures of the turn that began at `start`, as they stand now: each
- * limit's change (this session's share where a rate is known) and Fable's
- * part of the parent's. With no baseline and no rate, the last figures stay.
- * Not the Fable limit's own: it is read between turns, never within one.
- */
-const withLast = (w: Weather, start: TurnStart): Weather => {
-  const spent = start.spent === null ? null : w.spent - start.spent
-  const deltas = Object.fromEntries(
-    w.limits.flatMap(l => {
-      if (isFableKind(l.kind)) return []
-      const d = turnDelta(l.percentUsed, start.limits?.[l.kind], spent, w.rates[l.kind])
-      return d === undefined ? [] : [[l.kind, d]]
-    }),
-  )
-  const parent = parentOf(w.limits)
-  const parentDelta = parent && turnDelta(parent.percentUsed, start.limits?.[parent.kind], spent, w.rates[parent.kind])
-  const fableDelta = parent && fableTurn(fableUsdSince(w, start.fable), spent ?? 0, parentDelta, w.rates[parent.kind])
-  return {
-    ...w,
-    lastLimitDelta: Object.keys(deltas).length > 0 ? deltas : w.lastLimitDelta,
-    lastFableDelta: fableDelta ?? w.lastFableDelta,
-  }
-}
-
-/**
- * The main loop now runs `id`. A real change (not an alias gaining its
- * version) notes the model before it, kept from a switch no turn has run
- * on yet; switching back to that one drops the note.
- */
-const withModel = (w: Weather, id: string): Weather => {
-  const next = fmtModel(id)
-  if (next === null) return w
-  const prev = w.model === null ? null : fmtModel(w.model)
-  // An alias resolving ("opusplan" → "Opus 5.5") is no switch.
-  if (prev === null || (isAlias(prev) && !isAlias(next))) {
-    // The alias turned out to be the model switched from: no switch after all.
-    const isBack = w.switchedFrom !== null && sameModel(w.switchedFrom, next)
-    return isBack ? { ...w, model: id, switchedFrom: null, switchSeen: false } : { ...w, model: id }
-  }
-  // The same model: keep the fuller name ("Opus 5.5" over the alias "Opus").
-  if (sameModel(prev, next)) return next.length >= prev.length ? { ...w, model: id } : w
-  const from = w.switchedFrom !== null && !w.switchSeen ? w.switchedFrom : prev
-  const switched = sameModel(from, next) ? null : from
-  // The old effort may not apply to the new model: `showSetEffort` then reads the new one's.
-  return { ...w, model: id, effort: null, switchedFrom: switched, switchSeen: false }
+function readCompact($: EngineInterface): Promise<void> {
+  const mine = compactRuns.then(async () => {
+    const usage = await $.session.usage({ breakdown: 'summary' }).catch(() => undefined)
+    if (usage?.context.breakdown) await save($, w => withCompact(w, usage.context.breakdown))
+  })
+  compactRuns = mine.catch(() => {})
+  return mine
 }
 
 /** What the environment and the settings say about effort; a read with no answer says nothing. */
@@ -505,10 +284,7 @@ async function syncShared($: EngineInterface, now: number) {
     const saved = (await $.store.get(STORE_KEY)) as Saved | undefined
     const answer = (await $.store.get(SERVER_KEY)) as Server | undefined
     if (!(saved && saved.at > w.limitsAt) && !(answer && answer.at > w.serverAt)) return
-    await save($, cur => {
-      const next = saved && saved.at > cur.limitsAt ? withReading(cur, saved, now) : cur
-      return answer && answer.at > next.serverAt ? withAnswer(next, answer, now) : next
-    })
+    await save($, cur => withShared(cur, saved, answer, now))
   } catch {
     // The bars show what they had; the next minute looks again.
   }
@@ -542,23 +318,6 @@ async function learn($: EngineInterface, live: readonly Limit[], now: number): P
 }
 
 /**
- * What a reading added goes to the loop whose response it followed: an
- * agent's, or yours (the main loop, and the engine's own forks).
- */
-const credit = (w: Weather, loop: string | undefined, usd: number): Weather => {
-  const agent = loop === undefined ? undefined : w.agents[loop]
-  if (!agent || usd <= 0) return w
-  return { ...w, agentSpent: w.agentSpent + usd, agents: { ...w.agents, [loop!]: { ...agent, spent: agent.spent + usd } } }
-}
-
-const nextOrder = (w: Weather) => Math.max(0, ...Object.values(w.agents).map(a => a.order)) + 1
-
-const withAgent = (w: Weather, id: string, patch: Partial<Agent>): Weather => {
-  const agent = w.agents[id]
-  return agent ? { ...w, agents: { ...w.agents, [id]: { ...agent, ...patch } } } : w
-}
-
-/**
  * Makes sure a loop id is known: an agent the spawn hook missed is filled in
  * from the agent list; one no list names is an engine fork, counted as yours.
  */
@@ -567,28 +326,7 @@ async function ensureLoop($: EngineInterface, id: string) {
   if (w.agents[id] || w.forks.includes(id)) return
   const info = (await $.agent.list().catch(() => [])).find(a => a.id === id)
   const now = await $.clock.now()
-  await save($, cur => {
-    if (cur.agents[id] || cur.forks.includes(id)) return cur
-    if (!info) return { ...cur, forks: [...cur.forks, id].slice(-MAX_FORKS) }
-    const isTeammate = info.teammateId !== undefined
-    const agent: Agent = {
-      type: isTeammate ? (info.name ?? 'teammate') : info.type,
-      description: info.description,
-      model: null,
-      effort: null,
-      status: statusOf(info.status),
-      spent: 0,
-      background: false,
-      teammate: isTeammate,
-      parentId: info.parentId ?? null,
-      workflow: null,
-      compacted: false,
-      startedAt: now,
-      endedAt: null,
-      order: nextOrder(cur),
-    }
-    return { ...cur, agents: { ...cur.agents, [id]: agent } }
-  })
+  await save($, cur => withLoop(cur, id, info, now))
 }
 
 /**
@@ -604,10 +342,7 @@ async function applyUsage($: EngineInterface, usage: Usage, persist: boolean, lo
     const w = await save($, cur => {
       before = cur.spent
       hadCount = hasCount(cur.modelSpent)
-      const taken = withUsage(cur, usage, now, modelId, fresh)
-      const next = credit(taken, loop, taken.spent - cur.spent)
-      // Between your turns, what is spent (a background agent's replies) still counts as the last turn's.
-      return next.turnStartSpent === null && next.lastStart && next.spent > cur.spent ? withLast(next, next.lastStart) : next
+      return withTaken(cur, usage, now, loop, modelId, fresh)
     })
     if (persist || w.spent !== before) await saveSpend($, w, now)
     // Every session's counts are added up again when it matters: a pushed measurement, or this
@@ -630,13 +365,7 @@ async function noteCompaction($: EngineInterface, agentId: string | undefined, i
   } else if (isMain) {
     const usage = await $.session.usage().catch(() => undefined)
     const now = await $.clock.now()
-    await save($, cur => {
-      const w = usage ? withUsage(cur, usage, now) : cur
-      // Its requests run as an unnamed fork, counted as yours: what yours grew by.
-      const cost = before ? Math.max(0, w.spent - w.agentSpent - (before.spent - before.agentSpent)) : 0
-      // The fill is unknown until the next response reports it.
-      return { ...w, tokens: null, isEstimate: false, compacted: true, compactSpent: w.compactSpent + cost }
-    })
+    await save($, cur => withCompaction(cur, usage, now, before))
     await readCompact($)
   }
 }
@@ -653,19 +382,21 @@ export const register: Register = on => {
       void $.clock
         .now()
         .then(async at => {
-          await save($, cur => ({ ...cur, limits: reviveLimits(cur.limits, at), now: at }))
+          await save($, cur => withMinute(cur, at))
           await syncShared($, at)
           const w = await read($, weather)
           if (showsCount(w)) await countModels($, at)
           if (w.serverDue) await askServer($)
           await touchSpend($, w, at)
+          // The settings are shared: another session's /autocompact, or a hand edit, shows within the minute.
+          await readCompact($)
         })
         .catch(() => {})
     })
 
     try {
       // A hot reload over state saved by an older version: its new fields start empty.
-      await save($, cur => ({ ...EMPTY, ...cur }))
+      await save($, reloaded)
       const now = await $.clock.now()
       const w = await save($, withInstance)
       // A hot reload fires session.start again: keep what this session measured.
@@ -675,28 +406,12 @@ export const register: Register = on => {
           .usage({ breakdown: 'full' })
           .catch(() => $.session.usage({ breakdown: 'summary' }))
           .catch(() => $.session.usage())
-        const estimate = usage.context.breakdown?.totalTokens
         const saved = (await $.store.get(STORE_KEY)) as Saved | undefined
-        const live = copyLimits(usage.rateLimits)
         const rates = await learn($, [], now).catch(() => ({}))
-        await save($, cur => ({
-          ...cur,
-          ...(usage.cost ? addSpend(cur, usage.cost.usd, usage.startedAt) : {}),
-          rates,
-          window: usage.context.window,
-          ...compactOf(usage.context.breakdown),
-          tokens: usage.context.tokens ?? estimate ?? null,
-          isEstimate: usage.context.tokens === undefined && estimate !== undefined,
-          limits: live.length > 0 ? live : saved ? reviveLimits(saved.limits, now) : [],
-          limitsAsOf: live.length > 0 || !saved ? null : saved.at,
-          // A reading the engine already held is of unknown age; a saved one says when it was read.
-          limitsAt: live.length > 0 ? cur.limitsAt : (saved?.at ?? 0),
-          seen: live.length > 0 ? JSON.stringify(live) : cur.seen,
-          now,
-        }))
+        await save($, cur => withFirst(cur, usage, saved, rates, now))
       }
-      // A hot reload, or a start whose breakdown failed: read where auto-compact runs.
-      if ((await read($, weather)).autoCompact === null) await readCompact($)
+      // Where auto-compact runs, at every start and hot reload: the setting may have moved while the mod was not loaded.
+      await readCompact($)
     } catch {
       // No first reading: the band fills in from the first response.
     }
@@ -744,25 +459,7 @@ export const register: Register = on => {
       const rates = await learn($, [], now).catch(() => undefined)
       // The other sessions' newer reading first: the turn counts from where the account stands now.
       await syncShared($, now)
-      await save($, cur => {
-        const w = withInstance(usage ? withUsage(cur, usage, now) : cur)
-        // Limits only saved by an earlier session are not a fair baseline, unless read just now.
-        const isFair = w.limitsAsOf === null || now - w.limitsAt < FRESH_MS
-        return {
-          ...w,
-          rates: rates ?? w.rates,
-          turnStartTokens: w.tokens,
-          turnStartSpent: w.spent,
-          turnStartFable: w.modelSpent?.usd[FABLE] ?? 0,
-          turnStartLimits: isFair ? Object.fromEntries(w.limits.map(l => [l.kind, l.percentUsed])) : null,
-          // The turn before is over for good: what is spent from here is this one's.
-          lastStart: null,
-          // Finished agents were shown through the turn after: they go now.
-          agents: Object.fromEntries(Object.entries(w.agents).filter(([, a]) => a.status === 'running' || a.status === 'idle')),
-          // A turn on the new model has begun: its end clears the switch note.
-          switchSeen: w.switchedFrom !== null ? true : w.switchSeen,
-        }
-      })
+      await save($, cur => withTurnStart(cur, usage, rates, now))
     } catch {
       // Without a baseline this turn just shows no change.
     }
@@ -776,27 +473,23 @@ export const register: Register = on => {
       const id = result.agentId
       if (id !== undefined) {
         const now = await $.clock.now()
-        await save($, cur => {
-          const prev = cur.agents[id]
-          const isTeammate = e.isTeammate === true
-          const agent: Agent = {
-            type: e.workflow ? 'workflow' : isTeammate ? (result.teammateId?.split('@')[0] ?? e.name ?? 'teammate') : e.subagentType,
-            description: e.description,
-            model: result.model ?? prev?.model ?? null,
-            effort: prev?.effort ?? null,
-            status: 'running',
-            spent: prev?.spent ?? 0,
-            background: e.background === true,
-            teammate: isTeammate,
-            parentId: e.parentAgentId ?? null,
-            workflow: e.workflow?.runId ?? null,
-            compacted: false,
-            startedAt: prev?.startedAt ?? now,
-            endedAt: null,
-            order: prev?.order ?? nextOrder(cur),
-          }
-          return { ...cur, agents: { ...cur.agents, [id]: agent }, forks: cur.forks.filter(f => f !== id) }
-        })
+        const isTeammate = e.isTeammate === true
+        await save($, cur =>
+          withSpawn(
+            cur,
+            id,
+            {
+              type: e.workflow ? 'workflow' : isTeammate ? (result.teammateId?.split('@')[0] ?? e.name ?? 'teammate') : e.subagentType,
+              description: e.description,
+              model: result.model,
+              background: e.background === true,
+              teammate: isTeammate,
+              parentId: e.parentAgentId ?? null,
+              workflow: e.workflow?.runId ?? null,
+            },
+            now,
+          ),
+        )
       }
     } catch {
       // Listed from the agent list at its first reply instead.
@@ -811,10 +504,8 @@ export const register: Register = on => {
     if (e.agentId === undefined) {
       try {
         const cur = await read($, weather)
-        const named = withModel(cur, e.model)
         // Most requests name the same model and effort: no write, nothing drawn again.
-        const isSame = named.model === cur.model && named.switchedFrom === cur.switchedFrom && named.switchSeen === cur.switchSeen
-        if (!isSame || cur.effort !== effort) await save($, w => ({ ...withModel(w, e.model), effort }))
+        if (withStep(cur, e.model, effort) !== cur) await save($, w => withStep(w, e.model, effort))
       } catch {
         // The name stays as it was until the next request.
       }
@@ -848,13 +539,7 @@ export const register: Register = on => {
         const model = e.usage?.model ?? (await read($, weather)).agents[id]?.model
         if (usage) await applyUsage($, usage, false, id, model)
         const now = await $.clock.now()
-        await save($, cur => {
-          const agent = cur.agents[id]
-          if (!agent) return cur
-          const ended = withAgent(cur, id, { status: endStatus(e.reason, agent.teammate), endedAt: now, model: e.usage?.model ?? agent.model })
-          // Its last reply is not in any reading yet (a reading is taken before its reply is billed).
-          return { ...ended, serverDue: true }
-        })
+        await save($, cur => withAgentEnd(cur, id, e.reason, e.usage?.model, now))
         void askServer($)
       } catch {
         // It stays as last seen.
@@ -873,41 +558,7 @@ export const register: Register = on => {
       // Rates are learned only from the newest reading there is: a turn that got no reply has none.
       const isNewest = await saveLimits($, spending).catch(() => false)
       const rates = await learn($, isNewest ? sharable(spending.limits) : [], now).catch(() => undefined)
-      await save($, cur => {
-        const w = { ...(usage ? withUsage(cur, usage, now) : cur), rates: rates ?? cur.rates }
-        const ended = {
-          ...w,
-          turnStartLimits: null,
-          turnStartTokens: null,
-          turnStartSpent: null,
-          turnStartFable: null,
-        }
-        if (!counts) return ended
-
-        const start: TurnStart = { spent: w.turnStartSpent, limits: w.turnStartLimits, fable: w.turnStartFable }
-        const figures = withLast(w, start)
-        const tokens = usage?.context.tokens
-        const last = w.history.at(-1)
-        const before = last ?? w.turnStartTokens
-        const measured = tokens !== undefined && before !== null
-        return {
-          ...ended,
-          history: tokens === undefined ? w.history : pushHistory(w.history, tokens),
-          lastDelta: measured ? tokens - before : w.lastDelta,
-          lastDeltaCompacted: measured ? w.compacted : w.lastDeltaCompacted,
-          lastCompactSpent: measured ? (w.compacted ? w.compactSpent : null) : w.lastCompactSpent,
-          compactSpent: measured ? 0 : w.compactSpent,
-          compacted: measured ? false : w.compacted,
-          lastLimitDelta: figures.lastLimitDelta,
-          lastFableDelta: figures.lastFableDelta,
-          // Kept until the next turn starts: a background agent's later replies still count as this turn's.
-          lastStart: start.spent === null ? null : start,
-          // Its last reply is not in any reading yet: the account is asked below, or by the minute timer.
-          serverDue: true,
-          // A whole turn ran on the new model: the switch note has been read.
-          ...(w.switchSeen ? { switchedFrom: null, switchSeen: false } : {}),
-        }
-      })
+      await save($, cur => withTurnEnd(cur, usage, rates, now, counts))
       if (showsCount(spending)) await countModels($, now)
       // A changed setting (/config) or model moves the point.
       await readCompact($)
@@ -946,12 +597,25 @@ export const register: Register = on => {
     return result
   }).catch(($, e, next) => next(e))
 
+  // /autocompact and the /config toggle: the new window shows at once, not after the next turn.
+  on('command.run', { command: 'autocompact' }, async ($, e, next) => {
+    const result = await next(e)
+    await readCompact($)
+    return result
+    // Only observes: a failure here must never stop the command.
+  }).catch(($, e, next) => next(e))
+  on('config.set', { key: 'autoCompact' }, async ($, e, next) => {
+    const result = await next(e)
+    await readCompact($)
+    return result
+  }).catch(($, e, next) => next(e))
+
   // Pushed after each main turn and whenever a limit moves a whole point.
   on('session.measure', async ($, e, next) => {
     if (e.changed.includes('rateLimits') && e.rateLimits.length === 0) {
       // The limits left (an API key now, say): stop showing the last ones.
       try {
-        await save($, w => ({ ...w, ...NO_LIMITS }))
+        await save($, withoutLimits)
         await $.store.delete(STORE_KEY)
         await $.store.delete(SERVER_KEY)
         await dropModels($)
@@ -989,47 +653,10 @@ export const register: Register = on => {
   on('session.end', async ($, e, next) => {
     if (e.reason === 'clear' || e.reason === 'resume') {
       const now = await $.clock.now()
-      await save($, w => ({
-        ...EMPTY,
-        window: w.window,
-        compactAt: w.compactAt,
-        compactWindow: w.compactWindow,
-        autoCompact: w.autoCompact,
-        limits: w.limits,
-        limitsAsOf: w.limitsAsOf,
-        limitsAt: w.limitsAt,
-        seen: w.seen,
-        lastLimitDelta: w.lastLimitDelta,
-        lastStart: w.lastStart,
-        instanceId: w.instanceId,
-        usd: w.usd,
-        costFrom: w.costFrom,
-        spent: w.spent,
-        rates: w.rates,
-        now: w.now,
-        model: w.model,
-        effort: w.effort,
-        switchedFrom: w.switchedFrom,
-        switchSeen: w.switchSeen,
-        // A background agent or a teammate outlives the conversation it began in.
-        agents: Object.fromEntries(Object.entries(w.agents).filter(([, a]) => a.status === 'running' || a.status === 'idle')),
-        forks: w.forks,
-        agentSpent: w.agentSpent,
-        // The Fable count belongs to the week, not to one conversation.
-        modelSpent: w.modelSpent,
-        modelTotals: w.modelTotals,
-        lastFableDelta: w.lastFableDelta,
-        fableSince: w.fableSince,
-        fableAllowance: w.fableAllowance,
-        serverAt: w.serverAt,
-        serverDue: w.serverDue,
-        // A /clear's new ledger starts at 0: its first reading counts in full.
-        clearedAt: e.reason === 'clear' ? now : null,
-        // A new conversation: each limit's total starts over from here (`save` sets the starts).
-        totalFrom: {},
-      }))
+      const reason = e.reason
+      await save($, w => withCleared(w, reason, now))
     } else if (e.reason === 'logout') {
-      await save($, w => ({ ...w, ...NO_LIMITS }))
+      await save($, withoutLimits)
       await $.store.delete(STORE_KEY)
       await $.store.delete(SERVER_KEY)
       await dropModels($)
@@ -1062,15 +689,16 @@ export const register: Register = on => {
 
     // Lines 2–5: usage limits, /usage-style bars, saved readings from an
     // earlier session included (rows.ts).
-    const rows = limitRows(w, e.props.bodyColumns, working).map((pieces, i) => (
-      <Text key={`l${i}`} wrap="truncate">
+    const drawLine = (key: string, pieces: readonly Piece[]) => (
+      <Text key={key} wrap="truncate">
         {pieces.map((p, j) => (
           <Text key={`p${j}`} color={p.color} backgroundColor={p.bg} bold={p.bold} dimColor={p.dim}>
             {p.text}
           </Text>
         ))}
       </Text>
-    ))
+    )
+    const rows = limitRows(w, e.props.bodyColumns, working).map((pieces, i) => drawLine(`l${i}`, pieces))
 
     // The agents: one line, or one row each while you view one of them. With
     // no room left above the prompt, a chip on line 1 instead.
@@ -1176,99 +804,9 @@ export const register: Register = on => {
       }
     }
 
-    // Line 1 opens with the model, so a narrow terminal's cut never hides it.
-    const model = name && (
-      <Text color={MODEL_COLOR}>
-        <Text bold>◆ {name}</Text>
-        {w.effort && (isCostly(w.effort) ? <Text color={WARN} bold>{` ${w.effort}`}</Text> : <Text>{` ${w.effort}`}</Text>)}
-      </Text>
-    )
-    const chip = isChip && <Text color={AGENT_COLOR}>{`${model ? '  ' : ''}⑂ ${entries.length}`}</Text>
-
-    // Line 1: the context window.
-    // Measured to the auto-compact window (picked Dec 3 2026, A1; the window, not its trigger 33k
-    // before the end: the user's pick); off or unknown, to the model's window. Turns left count to the trigger.
-    const known = w.tokens !== null
-    const isOff = w.autoCompact === false
-    const toCompact = roomOf(w.window, w.compactWindow)
-    const pct = known ? percentOf(w.tokens!, toCompact) : 0
-    const level = weatherFor(pct, !isOff)
-    const bars = sparkline(w.history, toCompact)
-    const left = known && !w.isEstimate ? turnsLeft(w.history, w.tokens!, w.compactAt) : null
-    let tail = null
-    // For one turn after a model change, that says more than any figure.
-    if (w.switchedFrom != null) tail = <Text color={MODEL_COLOR}>↻ switched from {w.switchedFrom}</Text>
-    // Unknown until the next response: right after a compaction, a /clear or a /resume.
-    else if (!known) tail = <Text dimColor>measuring…</Text>
-    else if (w.isEstimate) tail = <Text dimColor>waiting for first reply</Text>
-    else if (w.lastDelta !== null) {
-      if (w.lastDelta < 0 && w.lastDeltaCompacted) {
-        // What the compaction itself cost, as a share of the Session bar.
-        const cost = w.lastCompactSpent == null ? null : shareOf(w.lastCompactSpent, w.rates.five_hour)
-        tail = (
-          <Text color="green">
-            ▼ −{fmtTokens(-w.lastDelta)} compacted{cost ? ` · +${fmtPct(cost)}%` : ''}
-          </Text>
-        )
-      } else {
-        const delta =
-          w.lastDelta < 0 ? (
-            <Text dimColor>▼ −{fmtTokens(-w.lastDelta)} last turn</Text>
-          ) : (
-            <Text color={w.lastDelta > toCompact * 0.2 ? 'red' : undefined} dimColor={w.lastDelta <= toCompact * 0.2}>
-              ▲ +{fmtTokens(w.lastDelta)} last turn
-            </Text>
-          )
-        // The forecast in turns (picked Dec 3 2026, C1), after the growth.
-        tail =
-          left === null ? (
-            delta
-          ) : (
-            <Text>
-              {delta}
-              <Text dimColor>{' · '}</Text>
-              <Text color={left <= 1 ? 'red' : FORECAST_COLOR}>{fmtTurnsLeft(left)}</Text>
-            </Text>
-          )
-      }
-    }
-
-    const context =
-      w.window === 0 ? (
-        (model || chip) && (
-          <Text wrap="truncate">
-            {model}
-            {chip}
-          </Text>
-        )
-      ) : (
-        <Text wrap="truncate">
-          {model}
-          {chip}
-          {(model || chip) && <Text dimColor>{'  │  '}</Text>}
-          <Text color={level.color} bold>
-            {level.icon} {level.word}
-          </Text>
-          <Text color={level.color}>
-            {'  '}
-            {known ? `${pct}%` : '—%'}
-          </Text>
-          <Text>
-            {'  '}
-            {known ? fmtTokens(w.tokens!) : '—'} / {fmtTokens(toCompact)}
-            {'  '}
-          </Text>
-          {isOff && <Text dimColor>{'no auto-compact  '}</Text>}
-          {bars.map((bar, i) => (
-            <Text key={`b${i}`} color={bar.color}>
-              {bar.ch}
-            </Text>
-          ))}
-          <Text dimColor>{'·'.repeat(HISTORY - bars.length)}</Text>
-          {tail && <Text>{'  '}</Text>}
-          {tail}
-        </Text>
-      )
+    // Line 1 (line1.ts): the model, the agents' chip with no room for their line, the context window.
+    const first = line1(w, isChip ? entries.length : null)
+    const context = first.length > 0 && drawLine('c', first)
 
     return (
       <Box flexDirection="column">
