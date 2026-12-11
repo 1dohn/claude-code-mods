@@ -1,5 +1,5 @@
 // The band's state and every change to it, pure: register.tsx reads the engine and the store, then hands what it
-// read to one of these. Tests and the proofs (proofs/conform/usage-forecast-sim.ts) run them directly.
+// read to one of these. Tests run them directly (tests/property.test.ts: seeded sessions, every rule after every event).
 
 import type { SessionContextBreakdown, SessionContextUsage, SessionCost, SessionRateLimit } from 'claude-code'
 

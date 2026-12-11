@@ -81,7 +81,7 @@ type Since = { at: number; resetsAt?: string }
 const STATE_WORDS = { running: 'running', done: 'done', idle: 'waiting', failed: 'failed', killed: 'stopped' } as const
 const ICON_COLORS = { running: AGENT_COLOR, done: 'green', failed: 'red', killed: undefined, idle: undefined } as const
 // Reads of the auto-compact window, one at a time in call order: side by side, the minute's read could answer
-// before an /autocompact and land after the command's own, putting the old window back (uf-I2, tla/Compact).
+// before an /autocompact and land after the command's own, putting the old window back (uf-I2).
 let compactRuns: Promise<unknown> = Promise.resolve()
 
 /**

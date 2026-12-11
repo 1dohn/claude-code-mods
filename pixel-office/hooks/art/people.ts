@@ -1,7 +1,7 @@
 // People: 7 wide, 13 tall (approved art). Front, back and side, walking, talking, at work, on a break; drawn on a
 // small grid once per pose and frame phase, then copied. Pure drawing.
 
-import { FB } from '../gfx/fb'
+import { caches, FB } from '../gfx/fb'
 import type { Look } from './looks'
 
 const SPR = ['..hhh..', '.hHhhh.', '.hsssh.', '.seseS.', '..sms..', '.ckTkc.', 'cccTccC', 'cccTccC', 's.ccC.s', '..ppP..', '..p.P..', '..p.P..', '.ff.ff.']
@@ -116,7 +116,7 @@ export function drawPerson(fb: FB, x: number, y: number, L: Look, o: PersonOpts 
     key = key * FACES.length + FACES.indexOf(face)
     key = key * HATS.length + HATS.indexOf(o.hat)
     key = key * 1e6 + info.id
-    px = drawn.get(key)
+    px = caches.on ? drawn.get(key) : undefined
   }
   if (!px) {
     px = person(L, f, arms, walking, face, closed, speaking, gesture, nod, o)

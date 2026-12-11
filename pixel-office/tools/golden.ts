@@ -13,7 +13,8 @@ console.error('golden: ' + hashes.length + ' hashes in ' + (Date.now() - t0) + '
 console.log(
   [
     '// Made by tools/golden.ts: one hash per ' + EVERY + ' ticks of the seeded office day (tests/scenario.ts), of every',
-    '// frame drawn (full office, two cameras, a short office, the list). Remake only for an approved change people can see.',
+    '// frame drawn (the cells of the full office, two cameras and a short office, by word; the list). Remake only for an',
+    '// approved change people can see.',
     '',
     'export const TICKS = ' + TICKS,
     'export const EVERY = ' + EVERY,

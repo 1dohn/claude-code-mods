@@ -56,12 +56,30 @@ export type Tick = {
   camSmall: string
   /** Every 50 ticks: the office a few rows short (top row left off). */
   short?: string
+  /** With `encode: 'words'`: the words (char, fg, bg per cell) of the full office, both cameras and, every 50 ticks, the short office. Reused next tick. */
+  words?: readonly Uint32Array[]
   list: string
 }
 
 /** The hour and date the day runs at (`setClock`); by default a June day at 10, so the golden frames never change. */
 export type Clock = { hour?: number; minute?: number; date?: readonly [number, number, number] }
-export type Options = { ticks: number; seed?: number; draw?: boolean; clock?: Clock; /** The day starts as a new session: the office opens. */ opening?: boolean }
+export type Options = {
+  ticks: number
+  seed?: number
+  draw?: boolean
+  /** The first tick drawn (default 0): the ticks before it only move the people and the cameras, and `each` skips them. */
+  drawFrom?: number
+  /** Stops before this tick (default `ticks`): a part of the day, whose night and /clear still fall where the whole day's do. */
+  until?: number
+  /**
+   * false: the picture is drawn but not made into cells (`cells`, `cam`, `camSmall`, `short` are empty); 'words': the
+   * cells' words only, in `words` (no base64: what the golden fingerprints hash).
+   */
+  encode?: boolean | 'words'
+  clock?: Clock
+  /** The day starts as a new session: the office opens. */
+  opening?: boolean
+}
 
 /** Runs the day; `each` sees every tick. With `draw: false` only the people move (for the fuzz's rule checks). */
 export function scenario(opt: Options, each: (t: Tick) => void): void {
@@ -122,7 +140,7 @@ export function scenario(opt: Options, each: (t: Tick) => void): void {
     if (j.tool === 'Bash' && j.input.run_in_background === true && !err) o = { ...o, bg: [...o.bg, 'sleep 8 && echo hi'].slice(-8) }
   }
 
-  for (let i = 0; i < opt.ticks; i++) {
+  for (let i = 0; i < (opt.until ?? opt.ticks); i++) {
     now += 125
     if (i === nightAt) {
       // The day ends: everything stops, then nothing happens for a long while.
@@ -190,6 +208,7 @@ export function scenario(opt: Options, each: (t: Tick) => void): void {
     }
     cam.step(v, 64, 32, sim)
     camSmall.step(v, 40, 24, sim)
+    if (i < (opt.drawFrom ?? 0)) continue
     // (As the pane does: one picture drawn over each frame, the cameras' windows read straight from it.)
     const full = (scene = renderBig(v, sim, i >> 1, i, viewing, scene))
     const ls = lines(v, sim.seated(), r => sim.doing(v, r), id => sim.lookOf(id), sim.closing(v))
@@ -198,25 +217,46 @@ export function scenario(opt: Options, each: (t: Tick) => void): void {
       .join('\n--\n')
     each({
       i, now, v, sim, full,
-      cells: coders.full.encode(full).cells,
-      cam: coders.cam.window(full, cam.left, cam.top, 64, 16).cells,
-      camSmall: coders.camSmall.window(full, camSmall.left, camSmall.top, 40, 12).cells,
-      short: i % 50 === 0 ? coders.short.encode(full, 1, 29).cells : undefined,
+      ...(opt.encode === false
+        ? { cells: '', cam: '', camSmall: '' }
+        : opt.encode === 'words'
+          ? {
+              cells: '', cam: '', camSmall: '',
+              words: [
+                coders.full.fill(full, 0, 0, 64, 31),
+                coders.cam.fill(full, cam.left, cam.top, 64, 16),
+                coders.camSmall.fill(full, camSmall.left, camSmall.top, 40, 12),
+                ...(i % 50 === 0 ? [coders.short.fill(full, 0, 2, 64, 29)] : []),
+              ],
+            }
+          : {
+            cells: coders.full.encode(full).cells,
+            cam: coders.cam.window(full, cam.left, cam.top, 64, 16).cells,
+            camSmall: coders.camSmall.window(full, camSmall.left, camSmall.top, 40, 12).cells,
+            short: i % 50 === 0 ? coders.short.encode(full, 1, 29).cells : undefined,
+          }),
       list,
     })
   }
 }
 
-/** Golden fingerprints: one hash of everything drawn, per block of `every` ticks. */
-export function fingerprints(ticks: number, every: number, seed = 1): string[] {
+// Ticks drawn, unhashed, before a part's first: what the picture keeps from the frames before (a bubble's words
+// change at most once a second) is then as it was in the whole day.
+export const WARM = 40
+
+/**
+ * Golden fingerprints: one hash of everything drawn, per block of `every` ticks, from tick `from` to `to` (whole
+ * blocks). The ticks before `from` are run but not drawn, so a day can be checked in parts side by side
+ * (golden-*.test.ts, `goldenPart`).
+ */
+export function fingerprints(ticks: number, every: number, seed = 1, from = 0, to = ticks, warm = WARM): string[] {
   const out: string[] = []
   let h = 0x811c9dc5
-  scenario({ ticks, seed }, t => {
-    h = fnv(t.cells, h)
-    h = fnv(t.cam, h)
-    h = fnv(t.camSmall, h)
-    if (t.short) h = fnv(t.short, h)
-    h = fnv(t.list, h)
+  scenario({ ticks, seed, drawFrom: Math.max(0, from - warm), until: to, encode: 'words' }, t => {
+    if (t.i < from) return
+    // FNV-1a by 32-bit word: each cell's char, fg and bg, for every picture drawn.
+    for (const ws of t.words!) for (let k = 0; k < ws.length; k++) h = Math.imul(h ^ ws[k]!, 0x01000193)
+    h = fnv(t.list, h) >>> 0
     if ((t.i + 1) % every === 0) {
       out.push(h.toString(16).padStart(8, '0'))
       h = 0x811c9dc5

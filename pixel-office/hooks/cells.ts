@@ -92,6 +92,33 @@ export class CellCoder {
    * camera's window, read straight from the full office (no copy of it first).
    */
   window(sc: Scene, left: number, top: number, w: number, rows: number): Cells {
+    const n = rows * w * 3
+    const out = this.fill(sc, left, top, w, rows)
+    // The same as the last frame: the same cells.
+    const prev = this.cur
+    this.next = prev
+    this.cur = out
+    if (this.last && this.last.columns === w && this.last.rows === rows && prev.length === n) {
+      let same = true
+      for (let i = 0; i < n; i++)
+        if (prev[i] !== out[i]) {
+          same = false
+          break
+        }
+      if (same) return this.last
+    }
+    const bytes = LITTLE ? new Uint8Array(out.buffer, out.byteOffset, n * 4) : littleEndian(out)
+    const size = Math.ceil(bytes.length / 3) * 4
+    if (this.b64.length < size) this.b64 = new Uint8Array(size)
+    this.last = { cells: base64(bytes, this.b64), columns: w, rows }
+    return this.last
+  }
+
+  /**
+   * The words (char, fg, bg for each cell) of the window, written into a buffer of this coder's that the next call
+   * reuses: what `window` encodes, and what the tests fingerprint (no base64 needed to compare two frames).
+   */
+  fill(sc: Scene, left: number, top: number, w: number, rows: number) {
     const { w: sw, h: sh, p } = sc.fb
     const n = rows * w * 3
     if (this.next.length !== n) this.next = new Uint32Array(n)
@@ -122,24 +149,7 @@ export class CellCoder {
       out[k + 1] = c.fg & 0x1ffffff
       out[k + 2] = c.bg & 0x1ffffff
     }
-    // The same as the last frame: the same cells.
-    const prev = this.cur
-    this.next = prev
-    this.cur = out
-    if (this.last && this.last.columns === w && this.last.rows === rows && prev.length === n) {
-      let same = true
-      for (let i = 0; i < n; i++)
-        if (prev[i] !== out[i]) {
-          same = false
-          break
-        }
-      if (same) return this.last
-    }
-    const bytes = LITTLE ? new Uint8Array(out.buffer, out.byteOffset, n * 4) : littleEndian(out)
-    const size = Math.ceil(bytes.length / 3) * 4
-    if (this.b64.length < size) this.b64 = new Uint8Array(size)
-    this.last = { cells: base64(bytes, this.b64), columns: w, rows }
-    return this.last
+    return out
   }
 }
 

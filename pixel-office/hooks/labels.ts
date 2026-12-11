@@ -17,6 +17,8 @@ const PLAN = new Set(['Agent', 'Task', 'TodoWrite', 'TaskCreate', 'TaskUpdate', 
 const LIBRARY = new Set(['Skill', 'ToolSearch'])
 // Asking you and plan mode: the Manager does these at the desk.
 const MANAGER = new Set(['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'Sleep'])
+/** Every named tool set, for the tests (no tool in two). */
+export const TOOL_SETS: Readonly<Record<string, ReadonlySet<string>>> = { ARCHIVE, TYPE, IT, RESEARCH, PLAN, LIBRARY, MANAGER }
 
 /** Everything else goes outside: notes to agents (SendMessage, ListAgents, ReadNotifications), MCP, unknown tools: the Courier. */
 export const whoFor = (tool: string): Who =>

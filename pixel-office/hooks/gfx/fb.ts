@@ -33,8 +33,10 @@ export class FB {
  * paint (never read what is under it, as a bubble's shadow does).
  */
 const stamps = new Map<string, { at: number[]; runs: Int32Array[] }>()
+/** The drawing caches (`still`, the drawn people): the tests switch them off to check a cached frame is a fresh one. */
+export const caches = { on: true }
 export function still(fb: FB, key: string, draw: (fb: FB) => void): void {
-  if (fb.clip) return draw(fb)
+  if (fb.clip || !caches.on) return draw(fb)
   const k = fb.w + 'x' + fb.h + ' ' + key
   let st = stamps.get(k)
   if (!st) {
