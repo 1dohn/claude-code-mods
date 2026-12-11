@@ -44,7 +44,7 @@ pixel-office files by name.
 | pt-P15 | `HOME` is set for a `~/` sound path (else the tag plays) | P:75 | read | holds: with no `HOME` the read fails and the bundled tag plays (test "a missing file plays the default tag" covers that path) |
 | pt-P16 | a Stop's `block` is the answer of the hooks beneath | P:184 | – | assumption |
 
-## usage-forecast (97)
+## usage-forecast (98)
 
 | Id | Rule | Relies on | How | Result |
 |---|---|---|---|---|
@@ -60,7 +60,7 @@ pixel-office files by name.
 | uf-A10 | a stored time is never in the future | G:156, 251 | reasoned: every stored time is a `$.clock.now()` | **broken, left open**: only if the computer's clock is set back. The account is then not asked until the clock catches up |
 | uf-A11 | at most one Fable row | R:262-269 | conform (600 seeded states × 181 widths: one Fable row at most) + read `limitRows` | read |
 | uf-A12 | a window past its reset reads 0% with no reset time | W:157-165 | Lean `revived_is_fresh`, `revive_keeps_live` | proved |
-| uf-A13 | the account is asked at most once a minute | G:237-253 | TLA+ `Ask.open` (OncePerMinute); replay tried | **broken, left open**: two sessions can both pass the check before either fetch lands (model). Not reproduced inside one session in the test harness; one ask more a minute at worst |
+| uf-A13 | the account is asked at most once a minute | G:237-253 | TLA+ `Ask.open` (OncePerMinute); replay tried | **broken, left open**: two sessions can both pass the check before either fetch lands (model). Not reproduced inside one session in the test harness (tried again Dec 11 2026: a turn's end with an agent's, and with the minute's ask); one session's asks now run one at a time (`askRuns`), so only the two-session case is left; one ask more a minute at worst |
 | uf-A14 | readings come in whole points (the +1 slack) | W:299 | Lean `slack_is_a_point`, `share_capped` | proved: the turn's share is capped at what the account moved + 1 point, whatever the reading's decimals |
 | uf-B1 | Σ is ≥ 0 or hidden | R:95 | Lean `total_not_negative` | proved |
 | uf-B2 | `spent` never goes down | W:201 | Lean `spent_only_grows` | proved |
@@ -145,6 +145,7 @@ pixel-office files by name.
 | uf-I22 | only `readCompact` writes the auto-compact fields | S:`withCompact`, G:`readCompact` | read: `withCompact` is called only there; `withFirst` no longer sets them; `withCleared` keeps them | read |
 | uf-I23 | the window is read at start and hot reload, a turn's end, a model switch, a compaction, `/autocompact`, the `/config` toggle, and every minute | G:`readCompact` callers | read; tests | read |
 | uf-I24 | the setting is saved when the command's `next` returns | G:`command.run`, `config.set` hooks | live session (`/autocompact 120k`: `/ 120k` at once) | assumption |
+| uf-I25 | the real Fable bar is the account's figure plus the count since that answer: a number, never below the account's; with a rate it only grows between answers | R:`fableLive`, S:`withAnswer` (`fableFrom`) | seeds (`conform/usage-forecast-sim.ts`, every event); test (seeded property, 150 sessions × 60 events) | **broken → fixed** (Dec 11 2026): the bar was the account's figure alone, asked between turns, so it stood still through a turn while "+N% now" grew; now live, and the account is asked each minute while a turn runs |
 
 ## pixel-office: world and drawing (70)
 

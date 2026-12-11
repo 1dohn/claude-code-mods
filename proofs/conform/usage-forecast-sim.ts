@@ -5,6 +5,7 @@
 // runs 3 000 sessions (the default is 400).
 import * as S from '../../usage-forecast/hooks/state'
 import { line1 } from '../../usage-forecast/hooks/line1'
+import { fableLive } from '../../usage-forecast/hooks/rows'
 import * as W from '../../usage-forecast/hooks/weather'
 import type { Weather } from '../../usage-forecast/types'
 import { check, done, knownBroken, rng } from './lib'
@@ -22,11 +23,11 @@ const EFFORTS = [null, 'low', 'medium', 'high', 'xhigh', 'max']
 const KEPT = new Set([
   'window', 'compactWindow', 'autoCompact', 'limits', 'limitsAsOf', 'limitsAt', 'seen', 'lastLimitDelta', 'lastStart', 'instanceId',
   'usd', 'costFrom', 'spent', 'rates', 'now', 'model', 'effort', 'switchedFrom', 'switchSeen', 'agents', 'forks', 'agentSpent',
-  'modelSpent', 'modelTotals', 'lastFableDelta', 'fableSince', 'fableAllowance', 'serverAt', 'serverDue',
+  'modelSpent', 'modelTotals', 'lastFableDelta', 'fableSince', 'fableAllowance', 'fableFrom', 'serverAt', 'serverDue',
 ])
 const json = (x: unknown) => JSON.stringify(x)
-// The fields added last (Nov 14 – Dec 3 2026): a state saved before them lacks all of them.
-const LATEST = ['totalFrom', 'compactWindow', 'serverDue', 'serverAt']
+// The fields added last (Nov 14 – Dec 11 2026): a state saved before them lacks all of them.
+const LATEST = ['totalFrom', 'compactWindow', 'serverDue', 'serverAt', 'fableFrom']
 // The events that take the engine's own reading (`withUsage`).
 const READS = new Set(['turn start', 'reply', 'turn end', 'compaction', 'first'])
 const ISO = (ms: number) => new Date(ms).toISOString()
@@ -50,6 +51,11 @@ const rules = (w: Weather, at: string) => {
   const text = line1(w, null).map(p => p.text).join('')
   check('uf-I15', !/NaN|undefined|Infinity|null|-0\b/.test(text), () => `${at}: line 1 "${text}"`)
   check('uf-I15', (w.window > 0) === text.includes(' / '), () => `${at}: window ${w.window}, line 1 "${text}"`)
+  // uf-I25: the live Fable bar is a number, never below the account's own figure.
+  for (const l of w.limits.filter(x => W.isFableKind(x.kind))) {
+    const live = fableLive(w, l)
+    check('uf-I25', Number.isFinite(live) && live >= l.percentUsed, () => `${at}: ${l.kind} the account ${l.percentUsed}%, live ${live}`)
+  }
 }
 
 const r = rng(11)

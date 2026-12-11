@@ -33,8 +33,20 @@ import {
   usageCells,
   weatherFor,
 } from '../hooks/weather'
-import { fableUsdSince, limitRows, rebaseTotals, totalOf } from '../hooks/rows'
-import { EMPTY, withoutLimits, withTurnStart } from '../hooks/state'
+import { fableLive, fableUsdSince, limitRows, rebaseTotals, totalOf } from '../hooks/rows'
+import {
+  EMPTY,
+  settle,
+  withAnswer,
+  withCleared,
+  withMinute,
+  withoutLimits,
+  withTaken,
+  withTurnEnd,
+  withTurnStart,
+} from '../hooks/state'
+import type { Usage } from '../hooks/state'
+import type { Limit, Weather } from '../types'
 
 const NOW = Date.parse('2026-10-10T10:00:00Z')
 const props = (isWorking: boolean) => ({
@@ -1582,16 +1594,17 @@ describe('edge cases', () => {
       await $.turn.start({ text: 'hi', turnId: 't1' })
       reading(s, 25, [limit('five_hour', 31, FIVE), week(45)])
       await stepOn($, 't1', FABLE_ID)
-      expect(await fableRow(await mount($, true))).toMatch(/ 17% +\+6% now Σ \+6% · /)
+      // The bar moves with the turn: the account's 17% and the 6% used since it answered.
+      expect(await fableRow(await mount($, true))).toMatch(/ 23% +\+6% now Σ \+6% · /)
       await complete($, 't1')
-      expect(await fableRow(await mount($))).toMatch(/ 17% +▲ +\+6% last Σ +\+[\d.]+% · /)
+      expect(await fableRow(await mount($))).toMatch(/ 23% +▲ +\+6% last Σ +\+[\d.]+% · /)
       // Asked once: the turn ended within the minute.
       expect(server.urls).toHaveLength(1)
       expect((await rowsOf(await mount($))).filter(r => r.startsWith('└ Fable'))).toHaveLength(1)
 
       server.text = answer(19)
       await clock.advance(61_000)
-      // The turn that ended inside the minute is caught up by the minute timer.
+      // The turn that ended inside the minute is caught up by the minute timer; the account's figure is the truth.
       expect(server.urls).toHaveLength(2)
       expect(await fableRow(await mount($))).toMatch(/ 19% +▲ +\+6% last Σ +\+[\d.]+% · /)
       await $.turn.start({ text: 'more', turnId: 't2' })
@@ -1648,11 +1661,38 @@ describe('edge cases', () => {
       await stepOn($, 't1', FABLE_ID)
       await $.agent.spawn({ prompt: 'go', description: 'scan', subagentType: 'Explore' } as never)
       await complete($, 't1')
-      expect(await fableRow(await mount($))).toMatch(/ 17% ▲ +\+6% last Σ +\+[\d.]+% · /)
+      expect(await fableRow(await mount($))).toMatch(/ 23% ▲ +\+6% last Σ +\+[\d.]+% · /)
       // $25 more on Fable, after your turn: 6 Week points in all, 12% of Fable's allowance.
       reading(s, 50, [limit('five_hour', 32, FIVE), week(48)])
       await stepOn($, 'xa1', FABLE_ID, { agentId: 'a1' })
-      expect(await fableRow(await mount($))).toMatch(/ 17% ▲ +\+12% last Σ +\+[\d.]+% · /)
+      expect(await fableRow(await mount($))).toMatch(/ 29% ▲ +\+12% last Σ +\+[\d.]+% · /)
+    })
+
+    test('while a turn runs the account is asked each minute; its answer is the base the bar grows from', async ($, on) => {
+      const { s, clock } = setup(on)
+      const server = serve(on, answer(17))
+      await start($)
+      await $.turn.start({ text: 'hi', turnId: 't1' })
+      reading(s, 25, [limit('five_hour', 31, FIVE), week(45)])
+      await stepOn($, 't1', FABLE_ID)
+      expect(await fableRow(await mount($, true))).toMatch(/ 23% +\+6% now /)
+      // A minute into the turn: asked again. The account counted the 6%; the bar starts again from its figure.
+      server.text = answer(22, 31, 45)
+      await clock.advance(61_000)
+      expect(server.urls).toHaveLength(2)
+      expect(await fableRow(await mount($, true))).toMatch(/ 22% +\+6% now /)
+      // $25 more on Fable: 6% more than the account said.
+      reading(s, 50, [limit('five_hour', 32, FIVE), week(48)])
+      await stepOn($, 't1', FABLE_ID)
+      expect(await fableRow(await mount($, true))).toMatch(/ 28% +\+12% now /)
+      await clock.advance(61_000)
+      expect(server.urls).toHaveLength(3)
+      // Between turns, only a turn that ended since the last ask brings another.
+      await complete($, 't1')
+      await clock.advance(61_000)
+      expect(server.urls).toHaveLength(4)
+      await clock.advance(61_000)
+      expect(server.urls).toHaveLength(4)
     })
 
     test('with no login, or an answer with no Fable limit, the count stands in', async ($, on) => {
@@ -1985,5 +2025,114 @@ describe('Fable helpers', () => {
     expect(at(50)).toBe('Week     xxxxxxxxxx 42% · full Nov 17 at 6am')
     expect(at(30)).toBe('Week     xxxxxxxxxx 42%')
     expect(at(10)).toBe('Week     xxxxxxxxxx 42%')
+  })
+})
+
+describe('the live Fable bar', () => {
+  const WEEK = '2026-10-15T10:00:00Z'
+  const FIVE = '2026-10-10T12:30:00Z'
+  const fable = (pct: number, extra: Partial<Limit> = {}): Limit => ({ kind: 'weekly_fable', percentUsed: pct, resetsAt: WEEK, ...extra })
+  // The account said 17% of Fable (a 50% allowance) with the Week at 42%; since then $25 of Fable moved the Week to 45%.
+  const after = (o: Partial<Weather> = {}): Weather => ({
+    ...EMPTY,
+    now: NOW,
+    limits: [limit('seven_day', 45, WEEK), fable(17)],
+    rates: { seven_day: 0.12 },
+    spent: 25,
+    modelSpent: { usd: { Fable: 25 }, resetsAt: WEEK },
+    fableAllowance: 50,
+    fableFrom: { spent: 0, limits: { seven_day: 42 }, fable: 0 },
+    ...o,
+  })
+  const real = (w: Weather) => w.limits.find(l => l.kind === 'weekly_fable')!
+
+  test("the account's figure plus the Fable used since it answered, in Fable's own %", () => {
+    // $25 × 0.12 = 3 Week points = 6% of a 50% allowance.
+    expect(fableLive(after(), real(after()))).toBe(23)
+    // No rate yet: the Week's move split by $ (all of it Fable here).
+    expect(fableLive(after({ rates: {} }), real(after()))).toBe(23)
+    // Only other models since: the account's figure.
+    expect(fableLive(after({ modelSpent: { usd: { Opus: 25 }, resetsAt: WEEK } }), real(after()))).toBe(17)
+  })
+
+  test("the account's figure alone when the count can't tell", () => {
+    const w = after()
+    expect(fableLive({ ...w, fableFrom: null }, real(w))).toBe(17)
+    expect(fableLive({ ...w, fableAllowance: null }, real(w))).toBe(17)
+    expect(fableLive({ ...w, limits: [fable(17)] }, real(w))).toBe(17)
+    const reset = fable(0, { resetsAt: undefined, isReset: true })
+    expect(fableLive({ ...w, limits: [limit('seven_day', 45, WEEK), reset] }, reset)).toBe(0)
+  })
+
+  test('an answer with a Fable limit is where the live part starts; /clear keeps it, the limits leaving drop it', () => {
+    const w: Weather = { ...after(), fableFrom: null }
+    const told = withAnswer(w, { at: NOW, limits: [limit('seven_day', 45, WEEK), fable(23)], allowance: 50 }, NOW)
+    expect(told.fableFrom).toEqual({ spent: 25, limits: { seven_day: 45 }, fable: 25 })
+    expect(fableLive(told, real(told))).toBe(23)
+    expect(withAnswer(told, { at: NOW, limits: [limit('seven_day', 45, WEEK)] }, NOW).fableFrom).toBeNull()
+    expect(withCleared(told, 'clear', NOW).fableFrom).toEqual(told.fableFrom)
+    expect(withoutLimits(told).fableFrom).toBeNull()
+  })
+
+  // Seeded random sessions through the real state changes: replies on Fable and Opus, turns, the account's answers,
+  // /clear and /resume, the minute. After every event the rules below must hold.
+  test('property: never below the account, never NaN, and with a rate it only grows between answers', () => {
+    let seed = 7
+    const r = () => {
+      seed = (seed + 0x6d2b79f5) | 0
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+    }
+    const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)]!
+    let checked = 0
+    for (let session = 0; session < 150; session++) {
+      const rated = r() < 0.6
+      let now = NOW
+      let cost = 0
+      let startedAt = NOW
+      let week = Math.floor(r() * 50)
+      let w = settle({ ...EMPTY, now, instanceId: 's', rates: rated ? { seven_day: 0.12 } : {} })
+      const usage = (): Usage => {
+        cost += Math.round(r() * 500) / 100
+        week = Math.min(100, week + (r() < 0.5 ? 0 : Math.floor(r() * 3)))
+        return { startedAt, context: { window: 200000, tokens: 1000 }, rateLimits: [limit('five_hour', 10, FIVE), limit('seven_day', week, WEEK)], cost: { usd: cost } } as Usage
+      }
+      for (let step = 0; step < 60; step++) {
+        now += pick([0, 1_000, 60_000])
+        const before = w
+        const e = r()
+        const event = e < 0.4 ? 'reply' : e < 0.55 ? 'answer' : e < 0.7 ? 'turn start' : e < 0.85 ? 'turn end' : e < 0.92 ? 'clear' : 'minute'
+        let next: Weather
+        if (event === 'reply') next = withTaken(w, usage(), now, undefined, pick(['claude-fable-5-2', 'claude-opus-5-5']), true)
+        else if (event === 'answer') {
+          const limits = [limit('seven_day', week, WEEK), ...(r() < 0.8 ? [fable(Math.round(r() * 1000) / 10)] : [])]
+          next = withAnswer(w, { at: now, limits, ...(r() < 0.8 ? { allowance: pick([25, 50, 80]) } : {}) }, now)
+        } else if (event === 'turn start') next = withTurnStart(w, r() < 0.5 ? usage() : undefined, undefined, now)
+        else if (event === 'turn end') next = withTurnEnd(w, r() < 0.5 ? usage() : undefined, undefined, now, true)
+        else if (event === 'clear') {
+          next = withCleared(w, pick(['clear', 'resume'] as const), now)
+          startedAt = now
+          cost = 0
+        } else next = withMinute(w, now)
+        w = settle(next)
+        const l = w.limits.find(x => x.kind === 'weekly_fable')
+        if (!l) continue
+        const live = fableLive(w, l)
+        // Never below what the account said, and a number.
+        expect(Number.isFinite(live) && live >= l.percentUsed).toBe(true)
+        const text = limitRows(w, 140, event !== 'turn end').map(row => row.map(p => p.text).join('')).join('\n')
+        expect(/NaN|undefined|Infinity/.test(text)).toBe(false)
+        expect(text).toContain(` ${String(Math.round(live * 10) / 10)}% `)
+        // With a rate, between two answers (the same start, the same figure), more spend never lowers it.
+        const was = before.limits.find(x => x.kind === 'weekly_fable')
+        if (rated && was && event !== 'answer' && before.fableFrom === w.fableFrom && was.percentUsed === l.percentUsed) {
+          expect(live).toBeGreaterThanOrEqual(fableLive(before, was))
+          checked++
+        }
+      }
+    }
+    // The growth rule really ran.
+    expect(checked).toBeGreaterThan(500)
   })
 })

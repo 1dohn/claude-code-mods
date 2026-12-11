@@ -239,13 +239,24 @@ async function dropModels($: EngineInterface) {
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage?skip_spend=1'
 const SERVER_EVERY_MS = 60_000
 
+// Asks, one at a time in call order: side by side (the minute's, a turn's end, an agent's), both could pass the
+// once-a-minute check before either noted its ask, and the older answer could land last and put the older Fable
+// figure back (uf-A13; not seen in the test harness, which runs them one after another).
+let askRuns: Promise<unknown> = Promise.resolve()
+
 /**
  * Takes the account's answer: one another session got within the minute, or
  * a new one. An answer of another shape, or none at all (no login, a
  * gateway, traffic switched off), leaves things as they are: the Fable row
- * falls back to the mod's own count.
+ * falls back to the mod's own count. Never fails its caller.
  */
-async function askServer($: EngineInterface) {
+function askServer($: EngineInterface): Promise<void> {
+  const mine = askRuns.then(() => askOnce($))
+  askRuns = mine.catch(() => {})
+  return mine
+}
+
+async function askOnce($: EngineInterface) {
   try {
     const now = await $.clock.now()
     const shared = (await $.store.get(SERVER_KEY)) as Server | undefined
@@ -377,7 +388,7 @@ export const register: Register = on => {
     // Each minute: a window whose reset time has passed shows as fresh; what the
     // other sessions read or were told since is taken; their Fable counts, and
     // "since" going at the reset, follow; then the account's answer, for a turn
-    // that ended too soon after the last ask.
+    // that ended too soon after the last ask, or one still running.
     $.clock.every(60_000, () => {
       void $.clock
         .now()
@@ -386,7 +397,8 @@ export const register: Register = on => {
           await syncShared($, at)
           const w = await read($, weather)
           if (showsCount(w)) await countModels($, at)
-          if (w.serverDue) await askServer($)
+          // While your turn runs too: the account's figure keeps the live Fable bar honest through a long turn.
+          if (w.serverDue || w.turnStartSpent !== null) await askServer($)
           await touchSpend($, w, at)
           // The settings are shared: another session's /autocompact, or a hand edit, shows within the minute.
           await readCompact($)

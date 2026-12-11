@@ -50,6 +50,24 @@ export const fableUsdSince = (w: Weather, start: number | null): number => {
 /** This session's Fable $ over the running turn. */
 export const fableTurnUsd = (w: Weather): number => fableUsdSince(w, w.turnStartFable)
 
+/**
+ * The real Fable limit as it stands now: the account's figure, plus what this session's Fable replies used since that
+ * answer was taken (the count "+N% now" uses, in Fable's own %). The account is asked between turns and once a minute
+ * in one, so without this the bar stood still through a turn while "+N% now" grew. The account's figure alone when the
+ * count can't tell (no answer's start, no allowance, no parent, a window that reset).
+ */
+export const fableLive = (w: Weather, limit: Limit): number => {
+  const from = w.fableFrom
+  const allowance = w.fableAllowance
+  const parent = parentOf(w.limits)
+  if (!from || !allowance || !parent || limit.isReset) return limit.percentUsed
+  const spent = from.spent === null ? 0 : w.spent - from.spent
+  const rate = w.rates[parent.kind]
+  const parentDelta = turnDelta(parent.percentUsed, from.limits?.[parent.kind], spent, rate)
+  const pts = fableTurn(fableUsdSince(w, from.fable), spent, parentDelta, rate)
+  return pts === undefined || pts <= 0 ? limit.percentUsed : Math.round((limit.percentUsed + toAllowance(pts, allowance)) * 10) / 10
+}
+
 /** A limit's change over the running turn: this session's share once a rate is learned, the account's before. */
 export const thisDeltaOf = (w: Weather, working: boolean, limit: Limit): number | undefined => {
   if (!working) return undefined
@@ -194,7 +212,10 @@ export const limitRows = (w: Weather, cols: number, working: boolean): Piece[][]
   // One limit's row. Pieces with `upTo` go first when the row is too wide.
   const limitPieces = (limit: Limit, label: string, base: string, track: string): Row => {
     const kind = limit.kind
-    const pct = limit.percentUsed
+    // A Fable limit is the account's answer: its turn figures are the count's, or none, and its bar grows with the
+    // count between answers (`fableLive`).
+    const isFable = isFableKind(kind)
+    const pct = isFable ? fableLive(w, limit) : limit.percentUsed
     const fill = fillOf(pct, base)
     const length = windowOf(kind)
     const isSession = kind.includes('five_hour')
@@ -202,8 +223,6 @@ export const limitRows = (w: Weather, cols: number, working: boolean): Piece[][]
     // mark, and its reset time stands right after the bar.
     const pace = length === undefined || isSession ? undefined : paceAt(limit.resetsAt, w.now, length)
     const withDate = !isSession
-    // A Fable limit is read between turns, never within one: its turn figures are the count's, or none.
-    const isFable = isFableKind(kind)
     // This session's own share of the running turn, the account's change until a rate is learned.
     const thisDelta = isFable ? realThis : thisDeltaOf(w, working, limit)
     // Kept while the next turn runs, so the previous answer's cost stays readable.

@@ -120,6 +120,11 @@ export type Weather = {
   fableSince: number | null
   /** Fable's allowance as a % of the week (50), from the account's usage answer; null when unknown. */
   fableAllowance: number | null
+  /**
+   * Where the real Fable bar's live part counts from: this session's spend, the parent's % and Fable $ when the
+   * account's last answer with a Fable limit was taken; null with none (the bar is then the account's figure alone).
+   */
+  fableFrom: TurnStart | null
   /** When the account's usage answer held was asked for, by this session or another (at most once a minute); 0 never. */
   serverAt: number
   /** A turn or an agent's run ended since this session asked: the minute timer asks again. */

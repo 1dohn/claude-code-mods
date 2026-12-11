@@ -67,6 +67,7 @@ export const EMPTY: Weather = {
   lastFableDelta: null,
   fableSince: null,
   fableAllowance: null,
+  fableFrom: null,
   serverAt: 0,
   serverDue: false,
   totalFrom: {},
@@ -87,6 +88,7 @@ export const NO_LIMITS = {
   lastFableDelta: null,
   fableSince: null,
   fableAllowance: null,
+  fableFrom: null,
   serverAt: 0,
   serverDue: false,
   totalFrom: {},
@@ -208,11 +210,18 @@ export const withReading = (w: Weather, saved: Saved, now: number): Weather => {
 export const withAnswer = (w: Weather, answer: Server, now: number): Weather => {
   const own = w.limits.filter(l => l.kind !== FABLE_KIND)
   const merged = mergeLimits(own, reviveLimits(sharable(answer.limits), now), now)
+  const fable = reviveLimits(answer.limits.filter(l => l.kind === FABLE_KIND), now)
+  const parent = parentOf(merged)
   const next: Weather = {
     ...w,
-    limits: [...merged, ...reviveLimits(answer.limits.filter(l => l.kind === FABLE_KIND), now)],
+    limits: [...merged, ...fable],
     limitsAt: merged === own ? w.limitsAt : Math.max(w.limitsAt, answer.at),
     fableAllowance: answer.allowance ?? null,
+    // The account's Fable figure holds what was spent until now: the bar's live part counts from here.
+    fableFrom:
+      fable.length === 0
+        ? null
+        : { spent: w.spent, limits: parent ? { [parent.kind]: parent.percentUsed } : null, fable: w.modelSpent?.usd[FABLE] ?? 0 },
     serverAt: Math.max(w.serverAt, answer.at),
     now: Math.max(w.now, now),
   }
@@ -512,6 +521,7 @@ export const withCleared = (w: Weather, reason: 'clear' | 'resume', now: number)
   lastFableDelta: w.lastFableDelta,
   fableSince: w.fableSince,
   fableAllowance: w.fableAllowance,
+  fableFrom: w.fableFrom,
   serverAt: w.serverAt,
   serverDue: w.serverDue,
   // A /clear's new ledger starts at 0: its first reading counts in full.
